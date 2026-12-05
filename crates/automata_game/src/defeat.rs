@@ -2,6 +2,7 @@ mod defeat_flow;
 mod flow_log;
 mod health_log;
 mod hold_log;
+mod kill_area_falls;
 mod left_body_record;
 mod partner_body_harm;
 
@@ -9,6 +10,7 @@ pub use defeat_flow::{DefeatFlow, is_hero_defeat_state};
 pub use flow_log::{DefeatFlowLog, RestorePoint};
 pub use health_log::HealthLog;
 pub use hold_log::{HoldLog, OtherPlayerHold, hold_cause};
+pub use kill_area_falls::KillAreaFalls;
 pub use left_body_record::left_body_record_is_dropped;
 pub use partner_body_harm::{
     health_kept_on_the_partner_body, local_game_may_start_on_the_held_body,
@@ -41,6 +43,10 @@ pub const PLAYER_DAMAGE_FUNCTION_START: [u8; 28] = [
     0x00, 0x00, 0x00, 0x48, 0xC7, 0x44, 0x24, 0x38, 0xFE, 0xFF, 0xFF, 0xFF,
 ];
 pub const DEFEAT_FLOW_CONTINUE_WITHOUT_LEFT_BODY_STATE: i32 = 4;
+pub const KILL_AREA_AT_POSITION_FUNCTION_START: [u8; 13] = [
+    0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x1D,
+];
+pub const KILL_AREA_CATCHES_APART_FOR_A_NEW_FALL_MS: u64 = 1_000;
 pub const DEFEAT_FLOW_GAME_OVER_MENU_STATE: i32 = 5;
 pub const DEFEAT_FLOW_FIXED_PHASE_REQUEST_STATE: i32 = 6;
 pub const DEFEAT_FLOW_LAST_STEP_BEFORE_THE_END: i32 = 12;

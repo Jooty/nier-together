@@ -1,12 +1,17 @@
 use std::sync::Arc;
 
-use nt_launcher_core::{LauncherCore, SessionEndCause};
+use nt_launcher_core::{ControllerCheck, LauncherCore, SessionEndCause};
 use replicant_proto::{GameReadiness, PartnerBody};
 
+use crate::app::launch_host::{LaunchHost, SystemHost};
 use crate::app::{CoopSaveMenu, Launcher};
 use crate::config::{LauncherConfig, NierSettings};
+use crate::controllers::SystemControllers;
 use crate::home::{MapBannerStore, PortraitArtStore};
-use crate::lobby::{FollowNotice, GuestWaiting, LastLaunch, QuitFallback};
+use crate::join_link::{JoinLink, JoinListener, LinkRegistry};
+use crate::lobby::{
+    FollowNotice, GuestStartWait, GuestWaiting, LastLaunch, QuitFallback, SeatQuestion,
+};
 use crate::net::{
     DEFAULT_PLAYER_NAME, LOBBY_MODE_NEW_GAME, LinkStatus, LobbyReady, SessionOptions,
 };
@@ -21,6 +26,7 @@ pub struct NierSession {
     pub own_game_running: bool,
     pub follow_notice: Option<FollowNotice>,
     pub coop_save_menu: Option<CoopSaveMenu>,
+    pub outfit_note: Option<String>,
     /// Session ends the network told of, with the link as it last was, for the page to act on.
     pub session_ends: Vec<(SessionEndCause, LinkStatus)>,
     pub(super) second_copy: Option<SecondCopy>,
@@ -37,6 +43,10 @@ pub struct NierSession {
     pub selected_slot: Option<u8>,
     pub host_options_seen: Option<SessionOptions>,
     pub(super) guest_waiting: Option<GuestWaiting>,
+    pub(super) guest_start_wait: Option<GuestStartWait>,
+    pub(super) host_started: Option<u8>,
+    pub(super) seat_question: Option<SeatQuestion>,
+    pub(super) host_deciding_on_your_save: bool,
     pub(super) game_watch: Option<GameWatch>,
     pub(super) last_launch: Option<LastLaunch>,
     pub(super) quit_fallback: Option<QuitFallback>,
@@ -44,6 +54,8 @@ pub struct NierSession {
     pub(super) own_readiness: GameReadiness,
     pub(super) game_closed: bool,
     pub(super) game_linked_since_launch: bool,
+    pub(super) hook_of_another_build: bool,
+    pub(super) hook_build_when_marked: Option<String>,
     pub(super) partner_game_seen_linked: bool,
     pub backups: Vec<String>,
     pub selected_backup: Option<String>,
@@ -61,6 +73,12 @@ pub struct NierSession {
     pub lobby_sent: Option<LobbyReady>,
     pub body_sent: Option<PartnerBody>,
     pub character_sent: Option<u8>,
+    pub controller_check: Box<dyn ControllerCheck>,
+    pub(super) controller_seen: Option<bool>,
+    pub host: Box<dyn LaunchHost>,
+    pub(crate) link_registry: Option<Box<dyn LinkRegistry>>,
+    pub(crate) join_listener: Option<JoinListener>,
+    pub(crate) link_waiting: Option<JoinLink>,
 }
 
 impl NierSession {
@@ -76,6 +94,7 @@ impl NierSession {
             own_game_running: false,
             follow_notice: None,
             coop_save_menu: None,
+            outfit_note: None,
             session_ends: Vec::new(),
             second_copy: None,
             new_game_name,
@@ -90,6 +109,10 @@ impl NierSession {
             selected_slot: None,
             host_options_seen: None,
             guest_waiting: None,
+            guest_start_wait: None,
+            host_started: None,
+            seat_question: None,
+            host_deciding_on_your_save: false,
             game_watch: None,
             last_launch: None,
             quit_fallback: None,
@@ -97,6 +120,8 @@ impl NierSession {
             own_readiness: GameReadiness::NotLinked,
             game_closed: false,
             game_linked_since_launch: false,
+            hook_of_another_build: false,
+            hook_build_when_marked: None,
             partner_game_seen_linked: false,
             backups: Vec::new(),
             selected_backup: None,
@@ -114,6 +139,12 @@ impl NierSession {
             lobby_sent: None,
             body_sent: None,
             character_sent: None,
+            controller_check: Box::new(SystemControllers),
+            controller_seen: None,
+            host: Box::new(SystemHost),
+            link_registry: None,
+            join_listener: None,
+            link_waiting: None,
         }
     }
 }

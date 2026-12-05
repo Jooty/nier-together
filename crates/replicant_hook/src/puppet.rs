@@ -12,6 +12,7 @@ mod power_send;
 mod registry;
 mod remote_driver;
 mod ridden_boar;
+pub(crate) mod scene_trace;
 mod weapon;
 mod weapon_calls;
 

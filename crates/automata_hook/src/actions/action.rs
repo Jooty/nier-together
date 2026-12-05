@@ -1,3 +1,4 @@
+use automata_game::story_jump::StoryJump;
 use automata_game::travel::TravelPoint;
 use kindred_hook::diagnostics::log_line;
 
@@ -7,7 +8,7 @@ pub enum Action {
     GoToPartner,
     GoToPlayer(u8),
     TravelTo(TravelPoint),
-    SessionJump(usize),
+    SessionJump(usize, StoryJump),
 }
 
 impl Action {
@@ -17,7 +18,9 @@ impl Action {
             Self::GoToPartner => crate::travel_driver::run_go_to_partner(),
             Self::GoToPlayer(slot) => crate::travel_driver::run_go_to_player(slot),
             Self::TravelTo(point) => crate::travel_driver::run_local_jump(point),
-            Self::SessionJump(start_index) => crate::start_driver::run_session_jump(start_index),
+            Self::SessionJump(start_index, jump) => {
+                crate::start_driver::run_session_jump(start_index, jump)
+            }
         }
     }
 }

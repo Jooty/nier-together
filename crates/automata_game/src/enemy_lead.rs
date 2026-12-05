@@ -1,15 +1,28 @@
+mod boss_place_log;
+mod boss_start_log;
+mod guest_hold;
 mod lead_follow;
 mod lead_messages;
 mod place_log;
 mod place_rule;
+mod start_allow;
 mod start_tally;
 mod target_rule;
 
-pub use lead_follow::LeadFollower;
-pub use lead_messages::{EnemyLead, EnemyPose, LeadTarget, lead_parts};
+pub use boss_place_log::{
+    BossPlaceLog, boss_poses_are_due, guest_boss_place_line, host_boss_place_line,
+};
+pub use boss_start_log::{BossStartLog, played_start_line, sent_start_line};
+pub use guest_hold::{GuestHold, guest_hold};
+pub use lead_follow::{FollowedPlace, LeadFollower, StartToPlay};
+pub use lead_messages::{EnemyLead, EnemyPose, LeadTarget, QueuedStart, lead_parts};
 pub use place_log::{PlaceLog, place_line};
-pub use place_rule::{PlaceStep, facing_to_write, place_step};
-pub use start_tally::{HookedStarts, StartTally};
+pub use place_rule::{
+    BOSS_PLACE_RULE, ENEMY_PLACE_RULE, PlaceRule, PlaceStep, facing_to_write, facing_to_write_by,
+    place_step, place_step_by,
+};
+pub use start_allow::{StartAllowList, refused_start_line};
+pub use start_tally::{HookedStart, HookedStarts, StartTally};
 pub use target_rule::{
     PlayerPlaces, guest_target_handle, lead_target_of, target_wanted_on_the_host,
 };
@@ -44,3 +57,15 @@ pub const TARGET_SWITCHES_WHEN_NEARER_BY: f32 = 3.0;
 pub const HIGHEST_POSE_COORDINATE_ABS: f32 = 1_000_000.0;
 pub const HIGHEST_POSE_FACING_ABS_RADIANS: f32 = 16.0;
 pub const HOST_STARTS_LEFT_TO_THE_DEFEAT_PATH: [i32; 3] = [0x8E, 0xAC, 0xAF];
+pub const MOST_STARTS_QUEUED_PER_ENEMY: usize = 4;
+pub const MOST_OWN_STARTS_LEARNED: usize = 8_192;
+pub const MOST_STARTS_IN_ONE_LEAD_MESSAGE: usize = 8;
+pub const MOST_STARTS_WAITING_TO_BE_PLAYED_PER_ENEMY: usize = 8;
+pub const BOSS_CLASS_HEALTH_FROM: i32 = 5_000;
+pub const BOSS_START_LINES_LOGGED_PER_MINUTE: u32 = 60;
+pub const BOSS_POSE_IS_SENT_EVERY_MS: u64 = 33;
+pub const BOSS_PLACE_ERROR_SNAPPED: f32 = 1.5;
+pub const BOSS_PLACE_NUDGE_FRACTION_PER_FRAME: f32 = 0.5;
+pub const BOSS_FACING_NUDGE_FRACTION_PER_FRAME: f32 = 0.5;
+pub const BOSS_PLACE_IS_LOGGED_EVERY_MS: u64 = 1_000;
+pub const BOSS_PLACE_LINES_LOGGED_PER_FIGHT: u32 = 600;

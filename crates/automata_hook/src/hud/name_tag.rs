@@ -26,9 +26,15 @@ const CAMERA_NOT_READABLE: u8 = 3;
 
 static FIRST_OF_EACH_KIND_LOGGED: AtomicU8 = AtomicU8::new(NOTHING_DRAWN_YET);
 
-struct TagLook {
-    scale: f32,
-    alpha: f32,
+pub(super) struct TagLook {
+    pub scale: f32,
+    pub alpha: f32,
+}
+
+pub(super) struct ArrowAt {
+    pub at: [f32; 2],
+    pub angle_radians: f32,
+    pub screen: [f32; 2],
 }
 
 pub(crate) fn draw_name_tag(ui: &Ui) {
@@ -83,7 +89,16 @@ fn draw_one_name_tag(ui: &Ui, view: &PartnerView, camera: &TagCamera) {
                     view.distance
                 )
             });
-            draw_arrow(ui, &label, [x, y], angle_radians, [width, height], &look);
+            draw_arrow(
+                ui,
+                &label,
+                ArrowAt {
+                    at: [x, y],
+                    angle_radians,
+                    screen: [width, height],
+                },
+                (&look, assets::palette().light),
+            );
         }
         Projected::Invalid => {}
     }
@@ -123,14 +138,17 @@ fn draw_tag(ui: &Ui, label: &str, at: [f32; 2], look: &TagLook) {
     draw_label(&ui.get_background_draw_list(), label, label_at, look);
 }
 
-fn draw_arrow(
+pub(super) fn draw_arrow(
     ui: &Ui,
     label: &str,
-    at: [f32; 2],
-    angle_radians: f32,
-    screen: [f32; 2],
-    look: &TagLook,
+    arrow_at: ArrowAt,
+    (look, fill): (&TagLook, [f32; 3]),
 ) {
+    let ArrowAt {
+        at,
+        angle_radians,
+        screen,
+    } = arrow_at;
     let (sin, cos) = angle_radians.sin_cos();
     // the angle is measured with up as positive; screen y points down
     let forward = [cos, -sin];
@@ -162,7 +180,7 @@ fn draw_arrow(
             point(length, 0.0),
             point(-length, half_width),
             point(-length, -half_width),
-            with_alpha(palette.light, look.alpha),
+            with_alpha(fill, look.alpha),
         )
         .filled(true)
         .build();
@@ -177,7 +195,7 @@ fn draw_arrow(
     draw_label(&draw_list, label, label_at, look);
 }
 
-fn draw_label(draw_list: &DrawListMut<'_>, label: &str, at: [f32; 2], look: &TagLook) {
+pub(super) fn draw_label(draw_list: &DrawListMut<'_>, label: &str, at: [f32; 2], look: &TagLook) {
     let palette = assets::palette();
     assets::draw_text(
         draw_list,
@@ -192,7 +210,7 @@ fn draw_label(draw_list: &DrawListMut<'_>, label: &str, at: [f32; 2], look: &Tag
     );
 }
 
-fn with_alpha(color: [f32; 3], alpha: f32) -> [f32; 4] {
+pub(super) fn with_alpha(color: [f32; 3], alpha: f32) -> [f32; 4] {
     [color[0], color[1], color[2], alpha]
 }
 

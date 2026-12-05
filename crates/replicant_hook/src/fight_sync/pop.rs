@@ -417,6 +417,9 @@ fn judge_guest_pop(
     };
     match verdict {
         GuestPop::RunReplayed { seq } => {
+            if let Some(line) = crate::enemies::existing_copies_line() {
+                log_line(&line);
+            }
             log_line(&format!(
                 "fight stream: the host's {name} (seq {seq}) runs here"
             ));

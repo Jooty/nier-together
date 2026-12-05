@@ -3,7 +3,7 @@ use std::sync::{Mutex, PoisonError};
 use replicant_game::callback_gate::is_end_callback;
 use replicant_game::scene_follow::{
     AnnounceDrop, AnnounceVerdict, ComingOver, ComingStep, FollowStep, InjectedCallbacks,
-    RecentCallbacks, SceneFollowWatch, cut_to_load,
+    RecentCallbacks, SceneFollowWatch, cut_is_loaded_here, cut_to_load, scene_start_of_cut,
 };
 use replicant_game::stay_together::FollowRole;
 use replicant_game::story_calls::PartnerPlace;
@@ -15,9 +15,11 @@ use replicant_proto::{Message, SceneCut, SceneFollow, StoryCall};
 use crate::build_gate::VerifiedBuild;
 use crate::cutscene_skip::callback_gate::run_queued_ends_through;
 use crate::cutscene_skip::event_cut::{
-    describe_local_cut, host_cut, local_cut, queue_cut_load, take_unplayed_start_ended,
+    describe_local_cut, describe_scene_state, host_cut, local_cut, queue_cut_load,
+    take_unplayed_start_ended,
 };
-use crate::cutscene_skip::state::partner_in_cutscene;
+use crate::cutscene_skip::event_scene_running;
+use crate::cutscene_skip::state::{note_guest_follow_sent, partner_in_cutscene};
 use crate::diagnostics::log_line;
 use crate::game_hooks::slot_holder_name;
 use crate::memory::InProcessMemory;
@@ -38,12 +40,20 @@ static COMING: Mutex<ComingOver> = Mutex::new(ComingOver::new());
 static INJECTED: Mutex<InjectedCallbacks> = Mutex::new(InjectedCallbacks::new());
 static HOST_WAS_IN_SCENE: Mutex<bool> = Mutex::new(false);
 static COMING_CUT: Mutex<Option<SceneCut>> = Mutex::new(None);
+static CUT_LOADED_WHILE_PENDING: Mutex<Option<bool>> = Mutex::new(None);
 
 pub fn note_fired_callback(name: &str) {
     RECENT
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .note(name, net_clock_ms());
+}
+
+pub fn fired_since(name: &str, since_ms: u64) -> bool {
+    RECENT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .fired_since(name, since_ms, net_clock_ms())
 }
 
 pub(super) fn note_injected(name: &str, now_ms: u64) {
@@ -113,6 +123,7 @@ fn host_tick(build: &VerifiedBuild, net: &NetThread, view: &NetShared, in_scene:
             |cut| format!("{} (audio {})", cut.event, cut.audio)
         )
     ));
+    note_guest_follow_sent();
     net.send_relayed(Message::SceneFollow(SceneFollow {
         phase,
         callbacks: names,
@@ -223,14 +234,33 @@ fn guest_tick(
     if let Some(ended) = take_unplayed_start_ended() {
         watch.note_start_ended_unplayed(ended);
     }
+    if let Some(event) = watch.pending_cut_event() {
+        let loaded_here = cut_is_loaded_here(&local_cut(build), event);
+        watch.set_cut_loaded_here(loaded_here);
+    }
     let dialog_open = main_menu_open(build);
-    let step = watch.step(local_in_scene, dialog_open, pause_menu_open(build), now);
+    let step = watch.step(
+        local_in_scene,
+        dialog_open,
+        pause_menu_open(build),
+        crate::host_led_stretch::guest_watches_a_stretch(),
+        now,
+    );
     let follow_pending = watch.has_pending();
     drop(watch);
+    log_cut_loaded_changes(build, follow_pending);
+    if let Some(ended_by) = wait_ended_by(&step) {
+        log_line(&format!(
+            "scene follow: the follow wait ended by {ended_by}"
+        ));
+    }
     crate::fade_sync::note_scene_follow_state(follow_pending || host_in_scene, local_in_scene);
     crate::fade_sync::step_scene_covers(
         host_in_scene,
-        matches!(step, FollowStep::GaveUp { .. }),
+        matches!(
+            step,
+            FollowStep::GaveUp { .. } | FollowStep::HostSceneEnded { .. }
+        ),
         local_in_scene,
     );
     match step {
@@ -287,12 +317,59 @@ fn guest_tick(
             &callbacks,
             now,
         ),
+        FollowStep::HostSceneEnded { waited_ms } => log_line(&format!(
+            "scene follow: dropped, the host's scene ended {waited_ms} ms after it began before your game entered it"
+        )),
+        FollowStep::StartLoadedCut { waited_ms, start } if !partner_place.is_same() => {
+            log_line(&format!(
+                "scene follow: not starting {start} after {waited_ms} ms, the host is now {}",
+                partner_place.describe()
+            ));
+        }
+        FollowStep::StartLoadedCut { waited_ms, start } => inject(
+            build,
+            local,
+            &format!(
+                "the host's scene began with no event callback and your game has its cut loaded, {waited_ms} ms after it began"
+            ),
+            std::slice::from_ref(&start),
+            now,
+        ),
         FollowStep::GaveUp { waited_ms } => {
             log_line(&format!(
                 "scene follow: gave up after {waited_ms} ms, your game never entered the host's scene (your game has {} loaded)",
                 describe_local_cut(build)
             ));
         }
+    }
+}
+
+fn log_cut_loaded_changes(build: &VerifiedBuild, follow_pending: bool) {
+    let mut last = CUT_LOADED_WHILE_PENDING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !follow_pending {
+        *last = None;
+        return;
+    }
+    let local = local_cut(build);
+    let previous = last.replace(local.loaded);
+    if previous.is_some_and(|previous| previous != local.loaded) {
+        log_line(&format!(
+            "scene follow: your game's cut loaded byte went {} -> {} while a follow is pending (event {})",
+            u8::from(!local.loaded),
+            u8::from(local.loaded),
+            local.event.as_deref().unwrap_or("none")
+        ));
+    }
+}
+
+fn wait_ended_by(step: &FollowStep) -> Option<&'static str> {
+    match step {
+        FollowStep::Followed { .. } => Some("Followed"),
+        FollowStep::StartLoadedCut { .. } => Some("StartLoadedCut"),
+        FollowStep::Inject { .. } => Some("Inject"),
+        _ => None,
     }
 }
 
@@ -326,13 +403,25 @@ fn start_following(
     if local_in_scene {
         return;
     }
+    let cut_scene_start = follow
+        .cut
+        .as_ref()
+        .filter(|_| no_callback_to_start)
+        .and_then(|cut| scene_start_of_cut(&cut.event).map(|start| (cut.event.clone(), start)));
+    if let Some((event, start)) = &cut_scene_start {
+        watch.note_cut_scene(event.clone(), (*start).to_owned());
+    }
     let local = local_cut(build);
     if let Some(cut) = cut_to_load(&local, follow.cut.as_ref())
         && queue_cut_load(follow.phase, &cut, &local)
     {
         watch.note_cut_load_queued();
     }
-    if no_callback_to_start {
+    if let Some((_, start)) = cut_scene_start {
+        log_line(&format!(
+            "scene follow: the host's scene began with no event callback before it, {start} starts here once your game has the cut loaded"
+        ));
+    } else if no_callback_to_start {
         log_line(
             "scene follow: the host's scene began with no event callback before it, nothing is started here: only your game's own scripts can start it",
         );
@@ -360,8 +449,12 @@ fn inject(build: &VerifiedBuild, phase: Option<u16>, why: &str, callbacks: &[Str
         note_injected(name, now);
         crate::cutscene_skip::callback_gate::allow_next(name);
         let accepted = submit_relay_call(&call, RelayPath::SceneFollow);
+        let state = describe_scene_state(
+            &local_cut(build),
+            event_scene_running(build).unwrap_or(false),
+        );
         log_line(&format!(
-            "scene follow: {why}, starting {name} from the host's step (handed to the relay queue {accepted})"
+            "scene follow: {why}, starting {name} from the host's step (handed to the relay queue {accepted}; {state})"
         ));
     }
 }

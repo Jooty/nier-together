@@ -2,10 +2,11 @@ use std::collections::{HashMap, HashSet};
 
 use replicant_proto::EnemyId;
 
-use crate::enemies::EnemySighting;
+use crate::enemies::{CUBE_GROUP, EnemySighting};
 
 const MAX_TAKEOVER_DISTANCE: f32 = 3.0;
 pub const FIGHT_SPAWN_FILL_IN_GRACE_MS: u64 = 3000;
+pub const CUBE_FIGHT_SPAWN_FILL_IN_GRACE_MS: u64 = 300;
 pub const FIGHT_SPAWN_FILL_IN_RETRY_GAP_MS: u64 = 1000;
 pub const FIGHT_SPAWN_FILL_IN_RETRIES: u32 = 3;
 
@@ -64,6 +65,8 @@ pub struct FightSpawnFillIn {
     failed_tries: HashMap<EnemyId, (u32, u64)>,
     groups_the_replay_never_filled: HashSet<u16>,
     snap_off_logged: bool,
+    replay_in_the_stream: bool,
+    replay_ended_this_tick: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -86,6 +89,7 @@ impl FightSpawnFillIn {
         ended: &HashSet<EnemyId>,
         copyable: &HashSet<EnemyId>,
     ) -> FightFillInStep {
+        let entry_ended_this_tick = std::mem::take(&mut self.replay_ended_this_tick);
         let waiting: HashSet<EnemyId> = host_live
             .iter()
             .filter(|id| !held_here.contains(id) && !ended.contains(id))
@@ -108,10 +112,13 @@ impl FightSpawnFillIn {
                 tries <= FIGHT_SPAWN_FILL_IN_RETRIES
                     && now_ms.saturating_sub(last_ms) >= FIGHT_SPAWN_FILL_IN_RETRY_GAP_MS
             });
+            if self.replay_in_the_stream || entry_ended_this_tick {
+                continue;
+            }
             let grace_ms = if self.groups_the_replay_never_filled.contains(&id.group) {
                 0
             } else {
-                FIGHT_SPAWN_FILL_IN_GRACE_MS
+                fill_in_grace_ms(id.group)
             };
             if waited >= grace_ms && copyable.contains(&id) && retry_ready {
                 if waited >= FIGHT_SPAWN_FILL_IN_GRACE_MS {
@@ -121,6 +128,13 @@ impl FightSpawnFillIn {
             }
         }
         step
+    }
+
+    /// Whether the fight stream still has a host entry queued or running here. While it has, no
+    /// copy is made; on the tick it ends, none is either, so the entry's own spawns land first.
+    pub fn hold_for_replay(&mut self, in_the_stream: bool) {
+        self.replay_ended_this_tick = self.replay_in_the_stream && !in_the_stream;
+        self.replay_in_the_stream = in_the_stream;
     }
 
     /// The copy for `id` was made: it is never due again in this window.
@@ -156,6 +170,16 @@ impl FightSpawnFillIn {
         self.failed_tries.clear();
         self.groups_the_replay_never_filled.clear();
         self.snap_off_logged = false;
+        self.replay_in_the_stream = false;
+        self.replay_ended_this_tick = false;
+    }
+}
+
+pub fn fill_in_grace_ms(group: u16) -> u64 {
+    if group == CUBE_GROUP {
+        CUBE_FIGHT_SPAWN_FILL_IN_GRACE_MS
+    } else {
+        FIGHT_SPAWN_FILL_IN_GRACE_MS
     }
 }
 

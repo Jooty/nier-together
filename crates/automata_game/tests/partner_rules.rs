@@ -7,10 +7,10 @@ use automata_game::partner::{
     ACTION_UPDATE_FUNCTION_START, BodyFields, BodySnapshot, CameraKept, DEFAULT_PARTNER_DRIVE,
     GiveBack, HIGHEST_SPEED_SENT, HelloRule, HeroIdentity, PARTNER_SILENCE_BEFORE_GIVE_BACK_MS,
     PartnerDrive, PositionCorrection, PositionCorrector, RecordedStart, RemoteInput, RemoteState,
-    RemoteStateIds, STICK_LENGTH_ABOVE_WHICH_THE_GAME_WALKS, SendPacer, StateDecision, StateRule,
-    body_state_is_plain, button_words_after_presses, code_starts_with, controller_calls_match,
-    facing_error, facing_needs_write, gives_fields_back, is_never_started, is_started_on_the_body,
-    partner_character_note, partner_is_in_play, partner_positions_apply,
+    RemoteStateIds, STATES_STARTED_ON_THE_BODY, STICK_LENGTH_ABOVE_WHICH_THE_GAME_WALKS, SendPacer,
+    StateDecision, StateRule, body_state_is_plain, button_words_after_presses, code_starts_with,
+    controller_calls_match, facing_error, facing_needs_write, gives_fields_back, is_never_started,
+    is_started_on_the_body, partner_character_note, partner_is_in_play, partner_positions_apply,
     process_buttons_stores_match, speed_for_wire, state_id_for_wire, wanted_partner,
 };
 
@@ -1027,4 +1027,13 @@ fn a_watching_copy_tells_the_setting_not_the_hero_model() {
         hero_model.naming_the_setting_while_watching(setting, false),
         hero_model
     );
+}
+
+#[test]
+fn the_state_replay_allow_list_holds_none_of_the_states_that_crash_when_replayed() {
+    for state in [27u16, 65, 104, 106] {
+        assert!(!STATES_STARTED_ON_THE_BODY.contains(&state));
+        assert!(!is_started_on_the_body(state));
+        assert!(!body_state_is_plain(i32::from(state)));
+    }
 }

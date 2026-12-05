@@ -2,6 +2,7 @@ use std::panic;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use automata_game::address::PHASE_STEP_VALUE;
 use automata_game::guest_watches::WatchRole;
 use automata_game::story_steps::{
     ActionLook, StepClassLookup, StepSend, StepsReadings, StepsStep, StoryStepAnswer, StoryStepAsk,
@@ -15,12 +16,16 @@ use kindred_hook::net::net_clock_ms;
 
 use crate::game_calls::GameCalls;
 use crate::game_hooks::{
-    install_story_step_hooks, run_as_ours, set_story_steps_watching, story_gate_is_armed,
+    install_action_start_probe, install_flight_mode_probe, install_sound_post_probe,
+    install_story_step_hooks, install_story_talk_gate, run_as_ours, set_story_steps_watching,
+    set_story_talks_guarded, story_gate_is_armed,
 };
 use crate::guest_watches_driver::watch_role_now;
 use crate::net::{handle, local_story_place};
 use crate::start_driver::link_reading;
 use crate::start_setting::GameSettings;
+use crate::story_steps_driver::scene_flags::copy_scene_flags;
+use crate::story_steps_driver::set_spawns::mirror_enemy_set_spawns;
 use crate::story_steps_driver::shared_machine::{
     start_machine, stop_machine, take_unseen_while_busy, with_machine,
 };
@@ -31,6 +36,7 @@ static HEARD_IS_ONLY_DROPPED: AtomicBool = AtomicBool::new(false);
 #[derive(Debug, Clone, Copy)]
 struct StepsContext {
     calls: GameCalls,
+    copies_scene_flags: bool,
 }
 
 #[derive(Debug, Default)]
@@ -53,6 +59,8 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
     };
     let calls = GameCalls::new(build, variant);
     let lookup = StepClassLookup::for_variant(variant);
+    let signal_lookup = lookup.clone();
+    let probe_lookup = lookup.clone();
     let classes = lookup.len();
     start_machine(mode);
     if !install_story_step_hooks(&calls, lookup, mode.holds_and_applies()) {
@@ -61,7 +69,17 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
         log_line(&story_steps_hooks_missing_line());
         return;
     }
-    let _ = CONTEXT.set(StepsContext { calls });
+    if mode.holds_and_applies() {
+        install_story_talk_gate(&calls);
+    }
+    let _ = CONTEXT.set(StepsContext {
+        calls,
+        copies_scene_flags: mode.holds_and_applies(),
+    });
+    crate::signal_replay_driver::install(calls, signal_lookup, mode);
+    install_action_start_probe(calls, probe_lookup);
+    install_sound_post_probe(calls);
+    install_flight_mode_probe(calls);
     log_line(&story_steps_on_line(
         mode,
         classes,
@@ -77,7 +95,12 @@ pub fn tick() {
         }
         return;
     };
-    let _ = panic::catch_unwind(|| context.step_the_machine());
+    let _ = panic::catch_unwind(|| {
+        context.step_the_machine();
+        if context.copies_scene_flags {
+            copy_scene_flags(&context.calls);
+        }
+    });
 }
 
 impl StepsContext {
@@ -101,6 +124,7 @@ impl StepsContext {
             asks: heard.asks,
             answers: heard.answers,
             looks,
+            phase_step: self.calls.read_i32(PHASE_STEP_VALUE).ok(),
         };
         let Some((step, acting)) =
             with_machine(|machine| (machine.step(&readings), machine.is_acting()))
@@ -108,7 +132,10 @@ impl StepsContext {
             return;
         };
         set_story_steps_watching(acting);
+        set_story_talks_guarded(with_machine(|machine| machine.guards_talks()).unwrap_or(false));
         self.act_on(step);
+        let holds = with_machine(|machine| machine.mode().holds_and_applies()).unwrap_or(false);
+        mirror_enemy_set_spawns(&self.calls, link.role, partner_present && acting && holds);
         let unseen = take_unseen_while_busy();
         if unseen > 0 {
             log_line(&busy_passes_line(unseen));

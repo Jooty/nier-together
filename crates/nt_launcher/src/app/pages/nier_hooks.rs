@@ -1,4 +1,5 @@
 use crate::app::nier_launcher_ext::NierLauncherSteps;
+use crate::app::nier_state::ResolvedLaunch;
 use eframe::egui::{Context, Rect, Ui};
 
 use nt_launcher_core::{ALL_PROFILES, GameProfile, default_profile};
@@ -9,6 +10,7 @@ use crate::app::pages::continue_game::draw_continue;
 use crate::app::pages::delete_saves_menu::draw_delete_saves_menu;
 use crate::app::pages::ended_lobby::draw_ended_lobby;
 use crate::app::pages::game_row::draw_game_row;
+use crate::app::pages::keyboard_mouse_dialog::draw_keyboard_mouse_dialog;
 use crate::app::pages::lobby::session_open;
 use crate::app::pages::map_dialog::draw_map_dialog;
 use crate::app::pages::new_game::draw_new_game;
@@ -20,18 +22,40 @@ use crate::app::pages::settings_in_game::draw_in_game_section;
 use crate::app::pages::settings_saves::draw_saves_section;
 use crate::app::pages::settings_start::draw_start_section;
 use crate::app::pages::ticket_dialog::draw_ticket_dialog;
-use crate::app::window::{finish, new_forms, run_frame};
+use crate::app::window::{finish, follow_join_links, new_forms, run_frame};
 use crate::app::{
-    NetForms, NierLauncher, NierLauncherExt, NierSession, OwnGameState, Screen, Session,
-    SettingsSlot,
+    KeyboardMouseExt, NetForms, NierLauncher, NierLauncherExt, NierSession, OwnGameState, Screen,
+    Session, SettingsSlot,
 };
 use crate::config::NierSettings;
 use crate::home::GameCard;
 use crate::lobby::lobby_picks_character_id;
+use crate::second_copy::BOOT_SLOT_ENV;
 use crate::two_copies::{adopt_host_core_in_forms, open_linked_cores};
 use kindred_launcher::launcher::RestartRequest;
 use kindred_launcher::pages::{draw_settings, draw_tab_bar};
 use kindred_launcher::two_copies::{TwoCopiesSpec, TwoCopyPorts};
+
+const BOOT_SLOT_ZERO_ENVS: &[(&str, &str)] = &[(BOOT_SLOT_ENV, "0")];
+
+const NIER_TWO_COPIES_SPEC: TwoCopiesSpec = TwoCopiesSpec {
+    guest_start_delay_seconds: 5.0,
+    host_envs: BOOT_SLOT_ZERO_ENVS,
+    guest_envs: BOOT_SLOT_ZERO_ENVS,
+    ..TwoCopiesSpec::DEFAULT
+};
+
+fn prepare_both_copies(launcher: &mut NierLauncher) {
+    launcher.ensure_coop_file();
+    let resolved = ResolvedLaunch {
+        name: launcher.effective_player_name(),
+        boot_slot: Some(0),
+        new_game: None,
+        coop_save_file: None,
+    };
+    launcher.write_boot_settings(&resolved);
+    launcher.write_settings_file();
+}
 
 impl Session for NierSession {
     type Game = GameProfile;
@@ -102,11 +126,13 @@ impl Session for NierSession {
     }
 
     fn two_copies_spec() -> Option<TwoCopiesSpec> {
-        Some(TwoCopiesSpec::DEFAULT)
+        Some(NIER_TWO_COPIES_SPEC)
     }
 
     fn open_two_copy_links(launcher: &mut NierLauncher) -> Result<TwoCopyPorts, String> {
-        open_linked_cores(launcher, &TwoCopiesSpec::DEFAULT)
+        let ports = open_linked_cores(launcher, &NIER_TWO_COPIES_SPEC)?;
+        prepare_both_copies(launcher);
+        Ok(ports)
     }
 
     fn two_copies_started(launcher: &mut NierLauncher, forms: &mut NetForms) {
@@ -118,7 +144,7 @@ impl Session for NierSession {
     }
 
     fn refresh(launcher: &mut NierLauncher) {
-        launcher.refresh_saves();
+        launcher.follow_refreshed_cards();
     }
 
     fn poll_background(launcher: &mut NierLauncher) {
@@ -130,11 +156,12 @@ impl Session for NierSession {
             launcher.session.last_game_poll = now_seconds;
             launcher.poll_game_process(now_seconds, ctx);
         }
-        launcher.step_guest_wait(now_seconds);
+        launcher.step_guest_launch(now_seconds);
         launcher.step_follow_host_game(now_seconds);
     }
 
     fn before_page(ui: &mut Ui, launcher: &mut NierLauncher, forms: &mut NetForms) -> bool {
+        follow_join_links(launcher, forms, ui.ctx());
         follow_the_session_ends(forms.tab, launcher, forms);
         if forms.console.is_some() {
             draw_boot_console(ui, launcher, forms);
@@ -199,7 +226,11 @@ impl Session for NierSession {
 
     fn draw_overlays(ui: &mut Ui, launcher: &mut NierLauncher, forms: &mut NetForms) {
         let ended = forms.ended;
-        if launcher.screen == Screen::Home && forms.join_dialog.is_some() {
+        let link_dialog_open = forms
+            .join_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.from_link);
+        if forms.join_dialog.is_some() && (launcher.screen == Screen::Home || link_dialog_open) {
             draw_ticket_dialog(ui, launcher, forms);
         }
         if forms.map_dialog_open {
@@ -216,10 +247,68 @@ impl Session for NierSession {
         {
             draw_scale_up_dialog(ui, launcher, forms);
         }
+        if launcher.screen == Screen::Game {
+            if on_a_lobby_tab(forms.tab)
+                && !ended
+                && forms.console.is_none()
+                && !forms.map_dialog_open
+                && !launcher.scale_up_offered()
+                && launcher.keyboard_mouse_offer_due()
+            {
+                draw_keyboard_mouse_dialog(ui, launcher);
+            }
+        } else {
+            launcher.forget_controller_check();
+        }
         if launcher.screen == Screen::Home {
             draw_delete_saves_menu(ui, launcher, forms);
         } else {
             launcher.session.coop_save_menu = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_copies_boot_slot_zero_and_the_guest_starts_within_ten_seconds() {
+        let boot_slot_zero = [("NIERTOGETHER_BOOT_SLOT", "0")];
+        assert_eq!(NIER_TWO_COPIES_SPEC.host_envs, boot_slot_zero);
+        assert_eq!(NIER_TWO_COPIES_SPEC.guest_envs, boot_slot_zero);
+        const { assert!(NIER_TWO_COPIES_SPEC.guest_start_delay_seconds < 10.0) };
+    }
+
+    #[test]
+    fn opening_the_links_writes_the_settings_dev_switches_and_default_coop_save() {
+        let config = crate::nier_app::nier_config();
+        config.install();
+        let game_dir = std::env::temp_dir().join(format!("nt-two-copies-{}", std::process::id()));
+        std::fs::create_dir_all(&game_dir).unwrap();
+        let mut launcher = NierLauncher::from_parts(
+            &config,
+            crate::config::LauncherConfig::<NierSettings>::default(),
+            None,
+        );
+        launcher.profile = &nt_launcher_core::REPLICANT;
+        launcher.game = Some(crate::home::GameInstall {
+            profile: &nt_launcher_core::REPLICANT,
+            game_dir: game_dir.clone(),
+            steamapps_dir: "steamapps".into(),
+            proton_prefix: None,
+        });
+        let link_file = game_dir.join(nt_launcher_core::REPLICANT.link_file_name);
+        std::fs::write(&link_file, "coop_save_file = \"stale\"\n").unwrap();
+        NierSession::open_two_copy_links(&mut launcher).unwrap();
+        let written = std::fs::read_to_string(&link_file).unwrap();
+        std::fs::remove_dir_all(&game_dir).unwrap();
+        assert!(written.contains("keep_running = true"), "{written}");
+        assert!(
+            written.contains("dev_no_focus_menu = true") == crate::DEV_BUILD,
+            "{written}"
+        );
+        assert!(!written.contains("stale"), "{written}");
+        assert!(written.contains("boot_slot = 0"), "{written}");
     }
 }

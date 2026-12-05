@@ -497,7 +497,7 @@ fn drive(
     else {
         return false;
     };
-    let matrix = shadow_matrix(&block, pose.position, pose.yaw_radians);
+    let matrix = shadow_matrix(&block, pose.position, pose.yaw_radians, None);
     if !local.calls.set_transform(memory, sighting.actor, &matrix) {
         return false;
     }

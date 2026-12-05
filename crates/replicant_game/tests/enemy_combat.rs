@@ -447,7 +447,7 @@ fn the_protected_kind_bit_still_refuses_a_hit_on_the_boss() {
 #[test]
 fn a_boss_fight_is_off_until_a_boss_message_is_raised() {
     let mut fight = BossFight::new();
-    assert_eq!(fight.observe(3, &[(id(1, 0), 100, 28800)]), None);
+    assert_eq!(fight.observe(3, &[(id(1, 0), 100, 28800)], None), None);
     assert!(!fight.is_active());
     assert!(!fight.is_boss(id(1, 0)));
 }
@@ -461,7 +461,7 @@ fn a_raised_boss_message_picks_the_live_enemy_with_the_highest_max_hp() {
         (id(2, 0), 9000, 28800),
         (id(3, 0), 0, 99999),
     ];
-    let change = fight.observe(3, &enemies);
+    let change = fight.observe(3, &enemies, None);
     let pick = BossPick {
         id: id(2, 0),
         max_hp: 28800,
@@ -469,16 +469,16 @@ fn a_raised_boss_message_picks_the_live_enemy_with_the_highest_max_hp() {
     assert_eq!(change, Some(BossFightChange::On(pick)));
     assert!(fight.is_boss(id(2, 0)));
     assert!(!fight.is_boss(id(1, 0)));
-    assert_eq!(fight.observe(3, &enemies), None);
+    assert_eq!(fight.observe(3, &enemies, None), None);
 }
 
 #[test]
 fn the_boss_stays_picked_after_it_dies() {
     let mut fight = BossFight::new();
     fight.raise(3);
-    fight.observe(3, &[(id(1, 0), 50, 120), (id(2, 0), 9000, 28800)]);
+    fight.observe(3, &[(id(1, 0), 50, 120), (id(2, 0), 9000, 28800)], None);
     assert_eq!(
-        fight.observe(3, &[(id(1, 0), 50, 120), (id(2, 0), 0, 28800)]),
+        fight.observe(3, &[(id(1, 0), 50, 120), (id(2, 0), 0, 28800)], None),
         None
     );
     assert!(fight.is_boss(id(2, 0)));
@@ -488,9 +488,9 @@ fn the_boss_stays_picked_after_it_dies() {
 fn a_phase_change_ends_the_boss_fight() {
     let mut fight = BossFight::new();
     fight.raise(3);
-    fight.observe(3, &[(id(2, 0), 9000, 28800)]);
+    fight.observe(3, &[(id(2, 0), 9000, 28800)], None);
     assert_eq!(
-        fight.observe(4, &[(id(2, 0), 9000, 28800)]),
+        fight.observe(4, &[(id(2, 0), 9000, 28800)], None),
         Some(BossFightChange::Off)
     );
     assert!(!fight.is_active());
@@ -549,4 +549,23 @@ fn the_planner_reports_who_each_pushed_enemy_targets() {
         },
     );
     assert_eq!(planner.targets().get(&enemy), Some(&AggroTarget::Guest));
+}
+
+#[test]
+fn a_guest_in_a_stretch_binds_to_the_hosts_boss_not_its_strongest_local_enemy() {
+    let mut fight = BossFight::new();
+    fight.raise(3);
+    let stand_in = [(id(3, 0), 1, 1)];
+    assert_eq!(fight.observe(3, &stand_in, Some(id(99, 0))), None);
+    assert!(!fight.is_boss(id(3, 0)));
+    let with_copy = [(id(3, 0), 1, 1), (id(99, 0), 13000, 13000)];
+    let pick = BossPick {
+        id: id(99, 0),
+        max_hp: 13000,
+    };
+    assert_eq!(
+        fight.observe(3, &with_copy, Some(id(99, 0))),
+        Some(BossFightChange::On(pick))
+    );
+    assert!(fight.is_boss(id(99, 0)));
 }

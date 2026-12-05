@@ -8,7 +8,7 @@ use automata_game::guest_watches::{
     watching_line,
 };
 use automata_game::load_gate::StoryPlace;
-use automata_game::partner::BodyFields;
+use automata_game::partner::{BodyFields, PositionCorrection, PositionCorrector};
 use automata_game::start::NEW_GAME_OPENING_PHASE_NAME;
 use automata_game::travel::JumpRole;
 
@@ -64,6 +64,7 @@ fn free_feed() -> WatchFeedReadings {
         host_phase_id: Some(WATCHED_PHASE_ID),
         a_jump_is_pending: false,
         local_free: true,
+        local_held_by_talk_only: false,
         host_free: true,
     }
 }
@@ -382,6 +383,23 @@ fn the_hero_is_fed_and_placed_only_when_both_are_free_in_one_phase() {
         ),
         (
             WatchFeedReadings {
+                local_free: false,
+                host_free: false,
+                ..free_feed()
+            },
+            WatchFeedRefusal::LocalNotFree,
+        ),
+        (
+            WatchFeedReadings {
+                host_free: false,
+                ..free_feed()
+            },
+            WatchFeedRefusal::HostNotFree,
+        ),
+        (
+            WatchFeedReadings {
+                local_free: false,
+                local_held_by_talk_only: true,
                 host_free: false,
                 ..free_feed()
             },
@@ -435,4 +453,71 @@ fn the_once_a_second_line_says_what_the_camera_is_on_and_both_places() {
     assert!(line.contains("the camera is on this game's hero, driven as the host's body"));
     assert!(line.contains("error Some(5.0)"));
     assert!(line.ends_with("fed and placed"));
+}
+
+#[test]
+fn a_guest_held_only_by_its_own_talk_is_fed_while_the_host_is_free() {
+    let talk = WatchFeedReadings {
+        local_free: false,
+        local_held_by_talk_only: true,
+        ..free_feed()
+    };
+    assert_eq!(watch_feed_refusal(talk), None);
+}
+
+#[test]
+fn a_guest_held_by_anything_more_than_its_talk_is_still_held() {
+    let cutscene = WatchFeedReadings {
+        local_free: false,
+        local_held_by_talk_only: false,
+        ..free_feed()
+    };
+    assert_eq!(
+        watch_feed_refusal(cutscene),
+        Some(WatchFeedRefusal::LocalNotFree)
+    );
+}
+
+fn host_walk_followed_for(readings: WatchFeedReadings) -> f32 {
+    const TICK_MS: u64 = 33;
+    const HOST_STEP: f32 = 0.25;
+    const FED_HERO_SPEED_SHARE: f32 = 0.8;
+    const TICKS: u64 = 32;
+    let mut corrector = PositionCorrector::default();
+    let mut hero = [-0.3, 0.0, 0.0];
+    let mut worst = 0.0_f32;
+    for tick in 1..=TICKS {
+        let host = [HOST_STEP * tick as f32, 0.0, 0.0];
+        if watch_feed_refusal(readings).is_none() {
+            hero[0] += HOST_STEP * FED_HERO_SPEED_SHARE;
+            if let PositionCorrection::Nudge(position) =
+                corrector.correct(tick * TICK_MS, hero, host)
+            {
+                hero = position;
+            }
+        }
+        worst = worst.max((host[0] - hero[0]).abs());
+    }
+    worst
+}
+
+#[test]
+fn a_guest_in_its_own_talk_keeps_within_half_a_unit_of_a_host_walking_eight_units() {
+    let talk = WatchFeedReadings {
+        local_free: false,
+        local_held_by_talk_only: true,
+        ..free_feed()
+    };
+    let worst = host_walk_followed_for(talk);
+    assert!(worst < 0.5, "{worst} apart at worst");
+}
+
+#[test]
+fn a_guest_held_by_more_than_its_talk_falls_far_behind_the_host_walking() {
+    let held = WatchFeedReadings {
+        local_free: false,
+        local_held_by_talk_only: false,
+        ..free_feed()
+    };
+    assert!(host_walk_followed_for(held) > 0.5);
 }

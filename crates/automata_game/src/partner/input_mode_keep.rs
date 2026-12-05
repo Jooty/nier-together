@@ -1,29 +1,39 @@
-use crate::partner::{BODY_UPDATE_INPUT_MODE_COPY_LEN, PAD_INPUT_MODE};
+use crate::partner::BODY_UPDATE_INPUT_MODE_COPY_LEN;
 
 const LOAD_EAX_FROM_A_GLOBAL: [u8; 2] = [0x8B, 0x05];
 const LOAD_LEN: usize = 6;
 const STORE_EAX_IN_THE_KEYBOARD_ENABLE: [u8; 6] = [0x89, 0x87, 0xC8, 0x13, 0x00, 0x00];
 const STORE_EAX_IN_THE_MOUSE_ENABLE: [u8; 6] = [0x89, 0x87, 0xC4, 0x13, 0x00, 0x00];
+const SOURCE_SWITCHED_OFF: u32 = 0;
 
-/// The keyboard-and-mouse mode as it was before the held body's update, which sees pad mode.
+/// The pad, mouse and keyboard source enables of one controller, in memory order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InputModeKept {
-    mode: u32,
+pub struct SourceEnables {
+    pub pad: u32,
+    pub mouse: u32,
+    pub keyboard: u32,
 }
 
-impl InputModeKept {
-    /// Some only for the update of the held body while the game is in keyboard-and-mouse mode.
-    pub fn for_body_update(body: usize, held_body: Option<usize>, mode: u32) -> Option<Self> {
-        (held_body == Some(body) && mode != PAD_INPUT_MODE).then_some(Self { mode })
+impl SourceEnables {
+    pub const fn from_words(words: [u32; 3]) -> Self {
+        Self {
+            pad: words[0],
+            mouse: words[1],
+            keyboard: words[2],
+        }
     }
 
-    pub const fn mode_during_the_update(self) -> u32 {
-        PAD_INPUT_MODE
-    }
-
-    /// What to write after the update; None when the game wrote a mode of its own meanwhile.
-    pub fn mode_to_put_back(self, mode_after_the_update: u32) -> Option<u32> {
-        (mode_after_the_update == PAD_INPUT_MODE).then_some(self.mode)
+    /// The enables this controller's update should read: mouse and keyboard off for a held body's controller.
+    pub fn for_the_update(self, controller_of_a_held_body: bool) -> Self {
+        if controller_of_a_held_body {
+            Self {
+                pad: self.pad,
+                mouse: SOURCE_SWITCHED_OFF,
+                keyboard: SOURCE_SWITCHED_OFF,
+            }
+        } else {
+            self
+        }
     }
 }
 

@@ -137,8 +137,9 @@ fn the_addresses_the_second_review_read_from_both_exes_are_picked_per_variant() 
 fn the_start_readings_and_slot_calls_are_picked_per_variant() {
     use automata_game::address::{
         APPLY_LOADED_STORY_FUNCTION, CURRENT_PHASE_ID_VALUE, CURRENT_SUB_PHASE_NAME_VALUE,
-        GAME_PAUSE_VALUE, INPUT_UPDATE_TAIL_FUNCTION, NAME_RELEASE_FUNCTION,
-        PAD_SNAPSHOT_THE_GAME_READS, SAVE_LOAD_FAILED_FUNCTION, SCENE_LOADED_FLAG_VALUE,
+        EVENT_IS_PAUSED_FUNCTION, EVENT_SET_PAUSED_FUNCTION, GAME_PAUSE_STEP_VALUE,
+        GAME_PAUSE_VALUE, NAME_RELEASE_FUNCTION, SAVE_LOAD_FAILED_FUNCTION,
+        SCENE_LOADED_FLAG_VALUE, UI_BOOKKEEPING_WORD_VALUE,
     };
     let expected = [
         (SCENE_LOADED_FLAG_VALUE, 0x176E010, 0x1761E30),
@@ -147,8 +148,10 @@ fn the_start_readings_and_slot_calls_are_picked_per_variant() {
         (APPLY_LOADED_STORY_FUNCTION, 0x9C6B60, 0x9BE2B0),
         (NAME_RELEASE_FUNCTION, 0x150C60, 0x150A20),
         (GAME_PAUSE_VALUE, 0x11EAC2C, 0x11E0D5C),
-        (INPUT_UPDATE_TAIL_FUNCTION, 0x278220, 0x272A00),
-        (PAD_SNAPSHOT_THE_GAME_READS, 0x13FCF80, 0x13F0E00),
+        (GAME_PAUSE_STEP_VALUE, 0x11EAC48, 0x1241E80),
+        (UI_BOOKKEEPING_WORD_VALUE, 0x1029B00, 0x101D980),
+        (EVENT_SET_PAUSED_FUNCTION, 0x15B030, 0x15ADF0),
+        (EVENT_IS_PAUSED_FUNCTION, 0x15B150, 0x15AF10),
     ];
     for (address, main, compat) in expected {
         assert_eq!(address.rva(ExeVariant::Main), main);
@@ -207,9 +210,12 @@ fn two_different_exes_get_one_line_naming_both() {
 
 #[test]
 fn the_pod_shot_addresses_are_the_ones_read_from_both_exes() {
-    use automata_game::address::{CAMERA_SCREEN_POINT_TO_WORLD_FUNCTION, POD_SHOT_UPDATE_FUNCTION};
+    use automata_game::address::{
+        CAMERA_SCREEN_POINT_TO_WORLD_FUNCTION, POD_PROGRAM_STEP_FUNCTION, POD_SHOT_UPDATE_FUNCTION,
+    };
     let expected = [
         (POD_SHOT_UPDATE_FUNCTION, 0x48A9D0, 0x484A60),
+        (POD_PROGRAM_STEP_FUNCTION, 0x528C70, 0x522620),
         (CAMERA_SCREEN_POINT_TO_WORLD_FUNCTION, 0x184240, 0x183A80),
     ];
     for (address, main, compat) in expected {
@@ -294,6 +300,19 @@ fn the_flight_unit_calls_are_the_ones_of_the_flight_unit_ledger() {
 }
 
 #[test]
+fn the_prologue_probe_functions_are_the_ones_found_in_both_exes() {
+    use automata_game::address::{ACTION_STEP_FUNCTION, SOUND_POST_BY_NAME_FUNCTION};
+    let both = |address: GameAddress| {
+        (
+            address.rva(ExeVariant::Main),
+            address.rva(ExeVariant::Compat),
+        )
+    };
+    assert_eq!(both(ACTION_STEP_FUNCTION), (0x3EE460, 0x3E87A0));
+    assert_eq!(both(SOUND_POST_BY_NAME_FUNCTION), (0x138890, 0x138790));
+}
+
+#[test]
 fn the_story_step_addresses_are_the_ones_of_the_story_states_page() {
     use automata_game::address::{
         FIND_STORY_ACTION_BY_ID_FUNCTION, RESET_ACTION_FUNCTION, SET_ACTION_STATE_BY_HASH_FUNCTION,
@@ -305,6 +324,18 @@ fn the_story_step_addresses_are_the_ones_of_the_story_states_page() {
         (RESET_ACTION_FUNCTION, 0x3E_6800, 0x3E_0B70),
         (FIND_STORY_ACTION_BY_ID_FUNCTION, 0x3D_7F80, 0x3D_2280),
         (STORY_HOST_OBJECT, 0xFC_A888, 0xFB_E748),
+    ] {
+        assert_eq!(address.rva(ExeVariant::Main), main);
+        assert_eq!(address.rva(ExeVariant::Compat), compat);
+    }
+}
+
+#[test]
+fn the_action_state_post_and_map_are_the_ones_of_the_opening_enemies_page() {
+    use automata_game::address::{ACTION_STATE_MAP_OBJECT, ACTION_STATE_POST_FUNCTION};
+    for (address, main, compat) in [
+        (ACTION_STATE_POST_FUNCTION, 0x34_CAB0, 0x34_6E90),
+        (ACTION_STATE_MAP_OBJECT, 0xFC_A918, 0xFB_E7D8),
     ] {
         assert_eq!(address.rva(ExeVariant::Main), main);
         assert_eq!(address.rva(ExeVariant::Compat), compat);

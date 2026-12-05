@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+const MAX_UP_AXIS_ABS: f32 = 1.001;
+
 use crate::wire::{
     COMPANION_ENEMY_GROUP, COMPANION_SLOT_COUNT, ENEMY_GROUP_COUNT, ENEMY_SPEC_BYTES,
     ENEMY_SPEC_SLOT_COUNT, MAX_ENEMIES_PER_SNAPSHOT, MAX_ENEMY_ACTOR_NAME_BYTES, MAX_ENEMY_SCALE,
@@ -20,6 +22,8 @@ pub struct EnemyState {
     pub id: EnemyId,
     pub position: [f32; 3],
     pub yaw_radians: f32,
+    /// The enemy's up axis, only while it leans away from world Y (a boss on a wall).
+    pub up: Option<[f32; 3]>,
     pub motion: Option<MotionState>,
     pub hp: u32,
     pub max_hp: u32,
@@ -152,6 +156,12 @@ impl EnemyState {
         }
         if !self.yaw_radians.is_finite() || self.yaw_radians.abs() > MAX_YAW_ABS_RADIANS {
             return Err(WireError::OutOfRange { field: "enemy_yaw" });
+        }
+        if self.up.is_some_and(|up| {
+            up.iter()
+                .any(|axis| !axis.is_finite() || axis.abs() > MAX_UP_AXIS_ABS)
+        }) {
+            return Err(WireError::OutOfRange { field: "enemy_up" });
         }
         if let Some(motion) = &self.motion {
             motion.validate()?;

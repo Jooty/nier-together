@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use kindred_launcher_core::plain_error::{PlainError, plain_error};
 use thiserror::Error;
 
 use crate::coop_save_delete::{DELETED_SAVES_FOLDER_SUFFIX, DELETED_SAVES_FOLDERS_KEPT};
@@ -28,6 +29,29 @@ pub enum CoopSaveDeleteError {
         "could not delete the co-op saves or put them all back; every one is in {folder}: {error}"
     )]
     PutBackFailed { folder: PathBuf, error: io::Error },
+}
+
+impl CoopSaveDeleteError {
+    pub fn plain(&self) -> PlainError {
+        match self {
+            Self::CopyFailed(error) => {
+                plain_error("copy the co-op saves aside, so none were deleted", error)
+            }
+            Self::RemoveFailed(error) => {
+                plain_error("delete the co-op saves, so they were put back", error)
+            }
+            Self::PutBackFailed { folder, .. } => PlainError {
+                player: format!(
+                    "Could not delete the co-op saves or put them all back; every one is in {}.",
+                    folder.display()
+                ),
+                detail: self.to_string(),
+            },
+            Self::NothingToDelete | Self::AlreadyExists(_) | Self::CopyDiffers(_) => {
+                PlainError::plain(self.to_string())
+            }
+        }
+    }
 }
 
 struct PlacedSave {

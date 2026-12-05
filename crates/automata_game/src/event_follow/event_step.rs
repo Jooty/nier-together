@@ -1,4 +1,4 @@
-use crate::event_follow::{EventAsk, EventCall, EventId, SkipPrompt};
+use crate::event_follow::{EventAsk, EventCall, EventClockNote, EventId, SkipPrompt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventSend {
@@ -7,6 +7,7 @@ pub enum EventSend {
     Ask(EventAsk),
     SkipAsk(EventId),
     Pause { id: EventId, paused: bool },
+    Clock(EventClockNote),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

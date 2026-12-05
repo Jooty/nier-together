@@ -231,6 +231,18 @@ fn rosters_mismatch_on_an_enemy_only_one_copy_has_and_on_another_object() {
 }
 
 #[test]
+fn a_dead_entry_only_one_copy_still_lists_is_no_mismatch() {
+    let here = [sighting(1, 200), sighting(2, 0)];
+    let there = [sighting(1, 200), sighting(3, 0)];
+    assert!(roster_mismatches(&here, &there).is_empty());
+    let alive_there = [sighting(1, 200), sighting(3, 40)];
+    assert_eq!(
+        roster_mismatches(&here, &alive_there),
+        vec![RosterMismatch::OnlyThere(sighting(3, 40))]
+    );
+}
+
+#[test]
 fn a_mismatch_is_said_once_after_it_has_lasted_and_once_when_it_is_over() {
     let mut watch = MismatchWatch::default();
     let mismatch = [RosterMismatch::OnlyHere(sighting(1, 200))];

@@ -165,6 +165,7 @@ fn found_card(profile: &'static GameProfile, root: &Path) -> GameCard {
         ready_build: None,
         exe_supported: true,
         needs_setup: false,
+        other_mod_files: Vec::new(),
     }
 }
 

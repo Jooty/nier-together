@@ -14,7 +14,7 @@ pub(super) fn local_attendance(calls: &GameCalls) -> Option<Unattended> {
     )
 }
 
-fn game_window_is_foreground() -> bool {
+pub(crate) fn game_window_is_foreground() -> bool {
     let mut process_id = 0_u32;
     #[expect(unsafe_code, reason = "asks which process owns the foreground window")]
     // SAFETY: `process_id` is a valid out pointer; a null window handle just yields zero.

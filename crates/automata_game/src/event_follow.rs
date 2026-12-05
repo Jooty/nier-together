@@ -1,5 +1,8 @@
+mod clock_offset;
+mod clock_sync;
 mod event_ask;
 mod event_call;
+mod event_clock_note;
 mod event_id;
 mod event_lines;
 mod event_machine;
@@ -13,7 +16,7 @@ mod event_step;
 mod guest_side;
 mod host_side;
 mod partner_report;
-mod pause_debounce;
+mod pause_reading;
 mod pause_view;
 mod play_verdict;
 mod played_here;
@@ -28,22 +31,26 @@ mod skip_vote_lines;
 mod start_origin;
 mod unattended;
 
+pub use clock_offset::ClockOffset;
+pub use clock_sync::ClockSync;
 pub use event_ask::{EventAsk, EventAskWhat};
 pub use event_call::EventCall;
+pub use event_clock_note::EventClockNote;
 pub use event_id::EventId;
 pub use event_lines::{
     already_played_heard_line, ask_already_played_line, ask_refused_line, ask_retold_line,
     ask_skip_ignored_line, ask_skip_made_line, ask_start_made_line, ended_here_line,
-    follow_start_line, follow_start_while_watching_line, follow_waits_line, held_gave_up_line,
-    held_released_line, held_waiting_line, host_end_heard_line, host_start_heard_line,
-    link_lost_line, outlast_skip_line, outlast_started_line, play_held_line, play_passed_line,
-    replay_skipped_line, run_gave_up_line, run_released_line, scene_ended_line, scene_started_line,
-    skip_ask_gave_up_line, skip_swallowed_line, skipped_for_the_host_line, started_here_line,
-    told_line,
+    follow_start_line, follow_start_while_watching_line, follow_waits_line, free_roam_scene_line,
+    held_gave_up_line, held_released_line, held_waiting_line, host_end_heard_line,
+    host_start_heard_line, link_lost_line, outlast_skip_line, outlast_started_line, play_held_line,
+    play_passed_line, replay_skipped_line, run_gave_up_line, run_released_line, scene_ended_line,
+    scene_started_line, skip_ask_gave_up_line, skip_swallowed_line, skipped_for_the_host_line,
+    started_here_line, told_line,
 };
 pub use event_machine::EventMachine;
 pub use event_pause::EventPause;
 pub use event_pause_lines::{
+    clock_correction_given_up_line, clock_hold_line, clock_hold_released_line,
     own_pause_outside_a_cutscene_line, own_pause_outside_the_rule_line, own_pause_told_line,
     partner_pause_ended_line, partner_pause_event_ended_here_line, partner_pause_heard_line,
     partner_pause_rule_ended_line, pause_clock_line, resume_clock_line,
@@ -54,7 +61,9 @@ pub use event_readings::EventReadings;
 pub use event_slot::{EventSlot, slots_of_table};
 pub use event_step::{EventSend, EventStep};
 pub use partner_report::PartnerReport;
-pub use pause_debounce::PauseDebounce;
+pub use pause_reading::{
+    PAUSE_STEP_FROM_WHICH_THE_EVENT_PAUSE_IS_OPEN, event_pause_is_open, event_skip_is_being_taken,
+};
 pub use pause_view::PauseView;
 pub use play_verdict::PlayVerdict;
 pub use played_here::PlayedHere;
@@ -73,7 +82,7 @@ pub use skip_vote_lines::{
 pub use start_origin::StartOrigin;
 pub use unattended::Unattended;
 
-pub const HOST_EVENT_START_REMEMBERED_MS: u64 = 20_000;
+pub const HOST_EVENT_START_REMEMBERED_MS: u64 = 180_000;
 pub const EVENT_ASK_RESEND_MS: u64 = 1_000;
 pub const GUEST_EVENT_START_GIVE_UP_MS: u64 = 15_000;
 pub const EVENT_FOLLOW_GRACE_MS: u64 = 3_000;
@@ -86,7 +95,7 @@ pub const PARTNER_SKIP_ASK_LIFETIME_MS: u64 = 2_000;
 pub const PARTNER_REPORT_STALE_FOR_A_SKIP_VOTE_MS: u64 = 3_000;
 pub const OWN_SKIP_ASK_LASTS_MS: u64 = 10_000;
 pub const SCRIPT_PLAY_REQUEST_COUNTS_FOR_ITS_START_MS: u64 = 60_000;
-pub const EVENT_STARTED_FOR_THE_PARTNER_LOAD_GIVE_UP_MS: u64 = 10_000;
+pub const EVENT_STARTED_FOR_THE_PARTNER_LOAD_GIVE_UP_MS: u64 = 180_000;
 pub const EVENT_STARTED_FOR_THE_PARTNER_PLAY_GIVE_UP_MS: u64 = 5_000;
 pub const EVENT_STARTED_FOR_THE_PARTNER_WATCHED_MOST_MS: u64 = 600_000;
 pub const EVENT_FOLLOW_WAIT_LOG_INTERVAL_MS: u64 = 1_000;
@@ -128,4 +137,20 @@ pub const EVENT_LOAD_AND_PLAY_FUNCTION_START: [u8; 13] = [
     0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xD2, 0xE8, 0x53, 0x12, 0x00, 0x00,
 ];
 pub const PAUSE_STATE_EVENT_PAUSE: i32 = 4;
-pub const EVENT_PAUSE_READING_MUST_HOLD_MS: u64 = 150;
+pub const EVENT_CLOCK_SEND_INTERVAL_MS: u64 = 100;
+pub const CLOCK_OFFSET_SAMPLES_KEPT: usize = 600;
+pub const CLOCK_OFFSET_LOWEST_ROUND_TRIPS_AVERAGED: usize = 16;
+pub const MOST_ROUND_TRIP_TRUSTED_MS: i64 = 2_000;
+pub const OWN_STOPS_REMEMBERED_MS: u64 = 2_000;
+pub const CLOCK_EDGE_FREE_MARGIN_MS: i64 = 50;
+pub const CLOCK_NOTE_TOO_OLD_TO_ACT_ON_MS: i64 = 600;
+pub const CLOCK_AHEAD_FRAMES_BEFORE_HOLDING: i32 = 3;
+pub const CLOCK_AHEAD_FRAMES_WHERE_A_HOLD_ENDS: i32 = 1;
+pub const MOST_CLOCK_HOLD_FRAMES: i32 = 60;
+pub const CLOCK_FRAMES_PER_SECOND: u64 = 60;
+pub const MOST_TICK_GAP_TRUSTED_MS: u64 = 100;
+pub const FROZEN_PARTNER_FRAME_GIVE_UP_MS: u64 = 1_000;
+pub const OWN_FRAME_STANDS_STILL_MS: u64 = 500;
+pub const NOTES_A_LEAD_MUST_PERSIST_OVER: usize = 3;
+pub const CLOCK_QUIET_BEFORE_DISARMING_MS: u64 = 1_000;
+pub const BUDGETS_THAT_MAY_FAIL_TO_SHRINK_THE_LEAD: u32 = 3;

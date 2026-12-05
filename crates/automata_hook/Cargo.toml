@@ -25,6 +25,7 @@ toml = { workspace = true }
 
 [dev-dependencies]
 kindred_wire = { workspace = true }
+nt_launcher_core = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 hudhook = { workspace = true }

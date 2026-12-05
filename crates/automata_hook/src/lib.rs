@@ -2,6 +2,7 @@ pub mod character_setting;
 pub mod log_settings;
 pub mod menu;
 pub mod net;
+pub mod raw_mouse_setting;
 pub mod start_setting;
 
 #[cfg(windows)]
@@ -27,6 +28,8 @@ mod guest_watches_driver;
 #[cfg(windows)]
 mod hud;
 #[cfg(windows)]
+mod look_driver;
+#[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
 mod partner_driver;
@@ -39,11 +42,15 @@ mod save_together_driver;
 #[cfg(windows)]
 mod shared_defeat_driver;
 #[cfg(windows)]
+mod signal_replay_driver;
+#[cfg(windows)]
 mod start_driver;
 #[cfg(windows)]
 mod story_follow_driver;
 #[cfg(windows)]
 mod story_steps_driver;
+#[cfg(windows)]
+mod talk_follow_driver;
 #[cfg(windows)]
 mod travel_driver;
 

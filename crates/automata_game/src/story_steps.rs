@@ -3,6 +3,7 @@ mod guest_steps;
 mod guest_watch;
 mod host_steps;
 mod observed_done;
+mod set_spawns;
 mod step_class_lookup;
 mod step_class_row;
 mod step_class_table;
@@ -15,9 +16,11 @@ mod steps_step;
 mod story_step_answer;
 mod story_step_ask;
 mod story_step_done;
+mod talk_gate;
 
 pub use action_look::{ActionLook, StepActionState};
 pub use observed_done::ObservedDone;
+pub use set_spawns::{SetSpawnFollow, SetSpawnStart, SetSpawnStep, SetStateLook};
 pub use step_class_lookup::StepClassLookup;
 pub use step_class_row::{Basis, StepClassRow};
 pub use step_class_table::{step_class_table, step_class_table_rows_unread};
@@ -33,6 +36,11 @@ pub use steps_step::{SetDone, SetDoneWhy, StepSend, StepsStep};
 pub use story_step_answer::{StepAnswer, StoryStepAnswer};
 pub use story_step_ask::StoryStepAsk;
 pub use story_step_done::StoryStepDone;
+pub use talk_gate::{
+    TalkLeftNamed, TalkTargetEntry, entries_holding_the_handle, goal_action_is_running,
+    goal_the_talk_belongs_to, talk_gate_hook_missing_line, talk_gate_on_line,
+    talk_left_to_the_host_line,
+};
 
 pub const STORY_STEP_ASK_RESEND_MS: u64 = 1_000;
 pub const STORY_STEP_GIVE_UP_MS: u64 = 20_000;
@@ -47,7 +55,23 @@ pub const MOST_TOLD_STEPS_KEPT_AT_THE_HOST: usize = 512;
 pub const MOST_WATCHED_STEPS_KEPT: usize = 256;
 pub const UNMIRRORED_DONE_LINES_LOGGED_PER_MINUTE: u32 = 60;
 pub const MOST_UNKNOWN_CLASSES_NAMED: usize = 128;
+pub const MOST_TALK_TARGETS_NAMED: usize = 64;
+pub const GOAL_ACTION_TARGET_ENTRY_OFFSET: usize = 0xC0;
+pub const STORY_HOST_GROUP_LIST_OFFSET: usize = 0x48;
+pub const STORY_HOST_GROUP_COUNT_OFFSET: usize = 0x50;
+pub const MOST_STORY_GROUPS_READ: usize = 4_096;
+pub const MOST_GOAL_ACTIONS_READ: usize = 4_096;
+pub const TALK_POST_FUNCTION_START: [u8; 23] = [
+    0x40, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7, 0x44, 0x24, 0x20, 0xFE, 0xFF, 0xFF, 0xFF, 0x48,
+    0x8B, 0xD9, 0xBA, 0xFB, 0x0E, 0xCB, 0x28,
+];
 pub const ACTION_DONE_STATE_HASH: u32 = 0x26B8_0D1F;
+pub const ENEMY_SET_WAIT_STATE_HASH: u32 = 0x4B7B_6E51;
+pub const ENEMY_SET_SPAWN_DELAY_STATE_HASH: u32 = 0x45CE_422B;
+pub const ENEMY_SET_SPAWN_STATE_HASH: u32 = 0x3AA8_9D11;
+pub const ENEMY_SET_AREA_CLASS_NAME: &str = "EnemySetArea";
+pub const ENEMY_SET_SPAWN_START_WAITS_MS: u64 = 20_000;
+pub const MOST_SET_SPAWN_STARTS_WAITING: usize = 64;
 pub const ACTION_ID_OFFSET: usize = 0x18;
 pub const ACTION_FLAGS_OFFSET: usize = 0x1C;
 pub const ACTION_STATE_HASH_OFFSET: usize = 0x20;

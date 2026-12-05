@@ -5,31 +5,32 @@ use std::time::Instant;
 use kindred_hook::line_budget::LineBudget;
 use replicant_game::effects::actor_cue_goes_to_enemy_sync;
 use replicant_game::enemies::{
-    CountLog, CubeStateLog, ENEMY_ID_LIST_INTERVAL_MS, ENEMY_MIRROR_DELAY_MS, ENEMY_ROUND_CAPACITY,
-    EnemyLog, EnemyMirror, EnemyRoster, EnemySighting, FIGHT_SPAWN_FILL_IN_GRACE_MS,
-    FightSpawnFillIn, HostFightEnemy, ListDiffWatch, MirroredEnemy, RemovalCause, RosterUpdate,
-    WaitingFightSpawn, enemy_state, fight_spawn_fill_in_gave_up_text,
-    fight_spawn_fill_in_snap_off_text, fight_spawn_filled_in_text, match_enemies,
-    missing_host_spawns, partner_actors, plan_fight_bindings, plan_takeovers, relayed_spawn_text,
-    scaled_matrix, scan_enemies, shadow_matrix, split_id_list, split_snapshot,
-    stalled_copy_time_scale_fix,
+    BossMotionLog, CUBE_MIRROR_DELAY_MS, CUBE_MIRROR_EXTRAPOLATION_MS, CountLog, CubeStateLog,
+    ENEMY_ID_LIST_INTERVAL_MS, ENEMY_MIRROR_DELAY_MS, ENEMY_ROUND_CAPACITY, EnemyLog, EnemyMirror,
+    EnemyRoster, EnemySighting, FightSpawnFillIn, HostFightEnemy, ListDiffWatch, MirroredEnemy,
+    RemovalCause, RosterUpdate, WaitingFightSpawn, enemy_state, fight_spawn_fill_in_gave_up_text,
+    fight_spawn_fill_in_snap_off_text, fight_spawn_filled_in_text, fill_in_grace_ms, match_enemies,
+    missing_host_spawns, partner_actors_for_enemy_scan, plan_fight_bindings, plan_takeovers,
+    read_group_count, relayed_spawn_text, scaled_matrix, scan_enemies, shadow_matrix,
+    split_id_list, split_snapshot, stalled_copy_time_scale_fix, tilt_degrees,
 };
 use replicant_game::npcs::{
     EventSceneClock, NPC_EVENT_SCENE_SETTLE_MS, npc_motion_records_readable, read_enemy_body_layer,
     read_npc_hold_blocker,
 };
 use replicant_game::offsets::{
-    ACTOR_SPAWN_SERIAL_OFFSET, ACTOR_TIME_SCALE_OFFSET, ACTOR_TRANSFORM_BLOCK_BYTES,
-    ACTOR_TRANSFORM_BLOCK_OFFSET,
+    ACTOR_KIND_MASK_OFFSET, ACTOR_PARAMETER_OBJECT_OFFSET, ACTOR_SPAWN_SERIAL_OFFSET,
+    ACTOR_TIME_SCALE_OFFSET, ACTOR_TRANSFORM_BLOCK_BYTES, ACTOR_TRANSFORM_BLOCK_OFFSET,
+    ENEMY_KIND_MASK_BITS,
 };
 use replicant_game::puppet::{
-    LayerMotion, MOTION_BLEND_SECONDS, MotionStep, follow_step, frame_to_seek, read_puppet_layer,
-    seek_layer_frame,
+    LayerMotion, MOTION_BLEND_SECONDS, MotionStep, actor_is_live, follow_step, frame_to_seek,
+    read_puppet_layer, seek_layer_frame,
 };
 use replicant_game::{GameMemory, PhaseEntry, Replicant};
 use replicant_proto::{
-    EnemyCreation, EnemyGone, EnemyGoneReason, EnemyHit, EnemyId, EnemySpawned, Message,
-    MotionState, SessionOptions,
+    EnemyCreation, EnemyGone, EnemyGoneReason, EnemyHit, EnemyId, EnemySpawned, EnemyState,
+    Message, MotionState, SessionOptions,
 };
 
 use crate::attack_gauge;
@@ -45,8 +46,11 @@ use crate::enemies::ca_gauge_probe::log_ca_gauge_entries;
 use crate::enemies::combat::CombatState;
 use crate::enemies::combat_view::clear_view;
 use crate::enemies::companion::{self, CompanionShare};
+#[cfg(feature = "probes")]
+use crate::enemies::fight_actor_probe::log_fight_actors;
 use crate::enemies::game_calls::EnemyCalls;
 use crate::enemies::hold_hook::{release_held, set_held, set_stopped_dead, take_own_steps_cut};
+use crate::enemies::kaine_boss;
 use crate::enemies::spawn_hook::take_creation;
 use crate::enemies::status::{
     EnemySyncRole, EnemySyncStatus, enemy_id_text, publish_status, snap_enabled,
@@ -59,6 +63,8 @@ use crate::enemies::{
 use crate::enemies::{guest_combat, host_combat};
 use crate::memory::InProcessMemory;
 use crate::net::{self, NetThread, RemotePlayer, SEND_INTERVAL};
+
+const TILT_LOG_STEP_DEGREES: f32 = 5.0;
 
 static SYNC: LazyLock<Mutex<EnemySync>> = LazyLock::new(|| Mutex::new(EnemySync::default()));
 
@@ -80,8 +86,10 @@ struct EnemySync {
     logged_settling: bool,
     logged_scene_playing: bool,
     cube_log: CubeStateLog,
+    boss_motion_log: BossMotionLog,
     fight_fill_in: FightSpawnFillIn,
     companions: CompanionShare,
+    logged_tilt_steps: BTreeMap<EnemyId, u32>,
 }
 
 pub(super) struct LocalView<'a> {
@@ -252,7 +260,8 @@ fn create_missing_copies(
         &ended,
         &creation_known,
     );
-    for id in sync.combat.creation_watch.due(now_ms, &missing) {
+    let in_stretch = crate::host_led_stretch::guest_watches_a_stretch();
+    for id in sync.combat.creation_watch.due(now_ms, &missing, in_stretch) {
         let Some(host) = samples.get(&id) else {
             continue;
         };
@@ -292,7 +301,7 @@ fn put_host_copy(
     host: &MirroredEnemy,
 ) -> Option<String> {
     let creation = sync.combat.creations.get(&id)?;
-    let matrix = scaled_matrix(host.position, host.yaw_radians, creation.scale);
+    let matrix = scaled_matrix(host.position, host.yaw_radians, host.up, creation.scale);
     sync.combat.created.insert(id);
     let Some(actor) = local.calls.put_enemy_actor(creation, id.group, &matrix) else {
         let name = creation.actor_name.clone();
@@ -303,6 +312,8 @@ fn put_host_copy(
         return None;
     };
     let name = creation.actor_name.clone();
+    log_copy_scan_state(local, id, actor);
+    crate::enemies::fill_in_copies::record_copy(id, actor);
     let serial = InProcessMemory::new(local.build)
         .read_i32(actor + ACTOR_SPAWN_SERIAL_OFFSET)
         .unwrap_or_default();
@@ -315,13 +326,27 @@ fn put_host_copy(
     Some(name)
 }
 
+fn log_copy_scan_state(local: &LocalView<'_>, id: EnemyId, actor: u64) {
+    let memory = local.game.memory();
+    let kind_mask = memory.read_i32(actor + ACTOR_KIND_MASK_OFFSET).ok();
+    let parameters = memory.read_u64(actor + ACTOR_PARAMETER_OBJECT_OFFSET).ok();
+    log_line(&format!(
+        "enemies: new copy of {} at {actor:#x}: kind mask {kind_mask:x?} (scan needs {ENEMY_KIND_MASK_BITS:#x}), live {:?}, parameter object {parameters:x?}, hp {:?}, actors in group {} {:?}",
+        enemy_id_text(id),
+        actor_is_live(memory, actor).ok(),
+        local.calls.hp_of(memory, actor),
+        id.group,
+        read_group_count(memory, id.group),
+    ));
+}
+
 fn scan(local: &LocalView<'_>) -> Vec<EnemySighting> {
     let memory = local.game.memory();
     let calls = local.calls;
     scan_enemies(
         memory,
         local.game.playable_actor().ok(),
-        &partner_actors(memory),
+        &partner_actors_for_enemy_scan(memory, crate::kaine::boss_fight_is_live()),
         |group, index| calls.actor_in_group(group, index),
         |actor| calls.hp_of(memory, actor),
     )
@@ -357,9 +382,12 @@ fn host_step(
     let sightings = scan(local);
     let mut update = sync.roster.observe(local.phase, &sightings);
     note_last_phase_leftovers(sync, &update);
-    observe_boss_fight(local.phase, &update.seen);
+    observe_boss_fight(local.phase, &update.seen, None);
+    crate::enemies::boss_gauge_log::log_boss_gauge(local.build, "host", &update.seen);
     #[cfg(feature = "probes")]
     log_boss_motion_layers(local.build, "host", &update.seen);
+    #[cfg(feature = "probes")]
+    log_fight_actors(local.build, "host", &update.seen);
     #[cfg(feature = "probes")]
     log_ca_gauge_entries(local.build, &update.seen);
     attack_gauge::tick_host(local.build, net, local.phase, &update.seen);
@@ -407,6 +435,7 @@ fn host_step(
         )
         .filter_map(|(id, sighting)| Some((id, enemy_state(id, sighting)?)))
         .collect();
+    log_tilt_changes(sync, &states);
     for id in &update.spawned {
         if let Some(enemy) = states.get(id) {
             net.send_relayed(Message::EnemySpawned(EnemySpawned {
@@ -455,6 +484,30 @@ fn host_step(
     publish_status(status);
 }
 
+fn log_tilt_changes(sync: &mut EnemySync, states: &BTreeMap<EnemyId, EnemyState>) {
+    sync.logged_tilt_steps
+        .retain(|id, _| states.contains_key(id));
+    for (id, state) in states {
+        let step = state.up.map_or(0, |up| {
+            (tilt_degrees(up) / TILT_LOG_STEP_DEGREES).round() as u32
+        });
+        if sync.logged_tilt_steps.get(id).copied().unwrap_or(0) == step {
+            continue;
+        }
+        sync.logged_tilt_steps.insert(*id, step);
+        let text = if step == 0 {
+            format!("{} is upright again", enemy_id_text(*id))
+        } else {
+            format!(
+                "{} tilted {} degrees from upright",
+                enemy_id_text(*id),
+                step * TILT_LOG_STEP_DEGREES as u32
+            )
+        };
+        sync.note(text);
+    }
+}
+
 fn guest_step(sync: &mut EnemySync, local: &LocalView<'_>, relayed: Vec<Message>) {
     let now_ms = sync.now_ms();
     for message in relayed {
@@ -465,22 +518,39 @@ fn guest_step(sync: &mut EnemySync, local: &LocalView<'_>, relayed: Vec<Message>
     let sightings = scan(local);
     let mut update = sync.roster.observe(local.phase, &sightings);
     note_last_phase_leftovers(sync, &update);
-    observe_boss_fight(local.phase, &update.seen);
-    #[cfg(feature = "probes")]
-    log_boss_motion_layers(local.build, "guest", &update.seen);
-    #[cfg(feature = "probes")]
-    log_ca_gauge_entries(local.build, &update.seen);
-    attack_gauge::tick_guest(local.build, local.phase, &update.seen);
-    #[cfg(feature = "probes")]
-    log_boss_bar_state(local.build, &update.seen);
     let mut samples: BTreeMap<EnemyId, MirroredEnemy> = sync
         .mirror
-        .sample(now_ms, ENEMY_MIRROR_DELAY_MS)
+        .sample_with_cubes(
+            now_ms,
+            ENEMY_MIRROR_DELAY_MS,
+            CUBE_MIRROR_DELAY_MS,
+            CUBE_MIRROR_EXTRAPOLATION_MS,
+        )
         .into_iter()
         .map(|enemy| (enemy.id, enemy))
         .collect();
     // Companion ids sort after every script group's, so this takes exactly the companions.
     let host_companions = samples.split_off(&EnemyId::companion(0));
+    let hosts_boss = crate::host_led_stretch::guest_watches_a_stretch()
+        .then(|| {
+            samples
+                .values()
+                .filter(|enemy| enemy.hp > 0)
+                .max_by_key(|enemy| enemy.max_hp)
+                .map(|enemy| enemy.id)
+        })
+        .flatten();
+    observe_boss_fight(local.phase, &update.seen, hosts_boss);
+    crate::enemies::boss_gauge_log::log_boss_gauge(local.build, "guest", &update.seen);
+    #[cfg(feature = "probes")]
+    log_boss_motion_layers(local.build, "guest", &update.seen);
+    #[cfg(feature = "probes")]
+    log_fight_actors(local.build, "guest", &update.seen);
+    #[cfg(feature = "probes")]
+    log_ca_gauge_entries(local.build, &update.seen);
+    attack_gauge::tick_guest(local.build, local.phase, &update.seen);
+    #[cfg(feature = "probes")]
+    log_boss_bar_state(local.build, &update.seen);
     let inside_fight_window = crate::fight_sync::covers_phase(local.phase);
     if inside_fight_window {
         bind_fight_spawns(sync, local, &mut update, &samples);
@@ -576,6 +646,7 @@ fn guest_step(sync: &mut EnemySync, local: &LocalView<'_>, relayed: Vec<Message>
     }
     if !inside_fight_window {
         sync.fight_fill_in.clear();
+        crate::enemies::fill_in_copies::forget_copies();
         if authority {
             create_missing_copies(sync, local, now_ms, &update.seen, &samples);
         }
@@ -591,6 +662,7 @@ fn guest_step(sync: &mut EnemySync, local: &LocalView<'_>, relayed: Vec<Message>
         authority,
         &host_view,
     );
+    kaine_boss::follow_boss_life(local, &samples);
     let driven_companions = companion::guest_companions(
         &mut sync.companions,
         &mut sync.combat,
@@ -820,7 +892,7 @@ fn snap(local: &LocalView<'_>, actor: u64, host: &MirroredEnemy) -> bool {
     else {
         return false;
     };
-    let matrix = shadow_matrix(&block, host.position, host.yaw_radians);
+    let matrix = shadow_matrix(&block, host.position, host.yaw_radians, host.up);
     if !local.calls.set_transform(memory, actor, &matrix) {
         return false;
     }
@@ -876,6 +948,14 @@ fn note_cube_states(sync: &mut EnemySync, side: &str, update: &RosterUpdate) {
         .iter()
         .map(|(id, sighting)| (*id, sighting.actor, sighting.motion.map(|m| m.index)));
     for line in sync.cube_log.observe(side, cubes) {
+        sync.note(line);
+    }
+    let bosses = update
+        .seen
+        .iter()
+        .filter(|(id, _)| is_boss(*id))
+        .map(|(id, sighting)| (*id, sighting.motion));
+    for line in sync.boss_motion_log.observe(side, bosses) {
         sync.note(line);
     }
 }
@@ -963,13 +1043,16 @@ fn fill_in_fight_spawns(
     let here: HashSet<EnemyId> = seen.iter().map(|(id, _)| *id).collect();
     let ended = ended_or_dying_ids(sync);
     let copyable = copyable_host_ids(sync, local.phase);
+    sync.fight_fill_in
+        .hold_for_replay(crate::fight_sync::host_entry_is_in_the_stream());
     let step = sync
         .fight_fill_in
         .observe(now_ms, &host_live, &here, &ended, &copyable);
     for id in step.newly_waiting {
         sync.note(format!(
-            "the host's {} has no enemy here yet: inside the fight window your game's replay of the host's handler spawns it, or a copy fills in after {FIGHT_SPAWN_FILL_IN_GRACE_MS} ms",
-            enemy_id_text(id)
+            "the host's {} has no enemy here yet: inside the fight window your game's replay of the host's handler spawns it, or a copy fills in after {} ms",
+            enemy_id_text(id),
+            fill_in_grace_ms(id.group)
         ));
     }
     if !authority {
@@ -991,7 +1074,11 @@ fn fill_in_fight_spawns(
         }
         if put_host_copy(sync, local, id, host).is_some() {
             sync.fight_fill_in.mark_filled_in(id);
-            sync.note(fight_spawn_filled_in_text(id, waited_ms));
+            let address = crate::enemies::fill_in_copies::copy_address(id).unwrap_or_default();
+            sync.note(format!(
+                "{} (copy at {address:#x})",
+                fight_spawn_filled_in_text(id, waited_ms)
+            ));
         } else if let Some(tries) = sync.fight_fill_in.copy_failed(id, now_ms) {
             sync.note(fight_spawn_fill_in_gave_up_text(id, tries));
         }

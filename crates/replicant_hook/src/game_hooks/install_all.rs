@@ -5,8 +5,9 @@ use crate::boot;
 use crate::build_gate::VerifiedBuild;
 use crate::diagnostics::log_line;
 use crate::game_hooks::{
-    cursor_calls, door_gate, focus_menu_block, invincibility, menu_free_calls, menu_no_pause,
-    menu_open_test, mouse_block, noclip, popup_saved_mask, quiet_end, window_focus, zone_gate,
+    book_slot, cursor_calls, door_gate, focus_menu_block, invincibility, menu_free_calls,
+    menu_no_pause, menu_open_test, mouse_block, noclip, popup_saved_mask, quiet_end, window_focus,
+    zone_gate,
 };
 use crate::net::AutoConfig;
 use crate::player_names;
@@ -50,6 +51,7 @@ pub fn install(build: VerifiedBuild) {
                 crate::minimap::install(build);
                 crate::pickups::install(build);
                 quiet_end::install(build);
+                book_slot::install(build);
                 crate::containers::install(build);
                 crate::dialogue::install(build);
                 crate::story_writes::install(build);
@@ -59,6 +61,7 @@ pub fn install(build: VerifiedBuild) {
                 crate::story_jump::install(build);
                 crate::downed::install(build);
                 crate::story_watch::install(build);
+                crate::story_watch::install_status_hook(build);
                 crate::puppet::install_book_native(build);
                 crate::boss_messages::install(build);
                 crate::part_pickups::install(build);
@@ -89,6 +92,7 @@ pub fn install(build: VerifiedBuild) {
             if config.dev_no_focus_menu {
                 focus_menu_block::install(build);
             }
+            boot::set_started_alone(config.started_alone);
             if let Some(slot) = config.boot_slot {
                 boot::install(build, slot, config.link.is_some());
                 if config.new_game_slot.is_some() {

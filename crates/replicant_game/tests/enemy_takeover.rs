@@ -56,6 +56,7 @@ fn sighting(actor: u64, serial: i32, class_id: i32, x: f32) -> EnemySighting {
         class_id,
         position: [x, 0.0, 0.0],
         yaw_radians: 0.0,
+        up: None,
         motion: None,
         hp: 10,
         max_hp: 10,
@@ -745,4 +746,158 @@ fn once_a_group_waited_the_whole_grace_its_later_spawns_get_a_copy_at_once() {
         after_clear.due.is_empty(),
         "a new window starts with the full grace"
     );
+}
+
+const RUN_GROUP_5: u16 = 5;
+const RUN_FIRST_WAVE_ARRIVED_MS: u64 = 1_000;
+const RUN_SECOND_WAVE_ARRIVED_MS: u64 = 20_000;
+const RUN_REPLAY_RAN_AFTER_MS: u64 = 2;
+
+fn group_5_id(ordinal: u16) -> EnemyId {
+    EnemyId {
+        group: RUN_GROUP_5,
+        ordinal,
+    }
+}
+
+#[test]
+fn a_queued_replay_of_the_host_handler_holds_the_fill_in_even_for_a_group_the_replay_once_missed() {
+    let first_wave: Vec<EnemyId> = (3..6).map(group_5_id).collect();
+    let second_wave: Vec<EnemyId> = (12..15).map(group_5_id).collect();
+    let copyable: HashSet<EnemyId> = first_wave.iter().chain(&second_wave).copied().collect();
+    let nobody_here = HashSet::new();
+    let mut fill_in = FightSpawnFillIn::default();
+    fill_in.observe(
+        RUN_FIRST_WAVE_ARRIVED_MS,
+        &first_wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    let late = fill_in.observe(
+        RUN_FIRST_WAVE_ARRIVED_MS + FIGHT_SPAWN_FILL_IN_GRACE_MS,
+        &first_wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert_eq!(late.due.len(), first_wave.len());
+    for (filled, _) in late.due {
+        fill_in.mark_filled_in(filled);
+    }
+
+    fill_in.hold_for_replay(true);
+    fill_in.observe(
+        RUN_SECOND_WAVE_ARRIVED_MS,
+        &second_wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    let queued = fill_in.observe(
+        RUN_SECOND_WAVE_ARRIVED_MS + RUN_REPLAY_RAN_AFTER_MS,
+        &second_wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert!(
+        queued.due.is_empty(),
+        "no copy while the host's handler is still queued to run here"
+    );
+
+    fill_in.hold_for_replay(false);
+    let spawned_by_the_replay: HashSet<EnemyId> = second_wave.iter().copied().collect();
+    let after = fill_in.observe(
+        RUN_SECOND_WAVE_ARRIVED_MS + RUN_REPLAY_RAN_AFTER_MS + 1,
+        &second_wave,
+        &spawned_by_the_replay,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert!(
+        after.due.is_empty(),
+        "the replay's spawns are the only copies"
+    );
+}
+
+#[test]
+fn a_missed_replay_still_gets_its_copy_after_the_normal_grace_once_nothing_is_queued() {
+    let wave: Vec<EnemyId> = (12..15).map(group_5_id).collect();
+    let copyable: HashSet<EnemyId> = wave.iter().copied().collect();
+    let nobody_here = HashSet::new();
+    let mut fill_in = FightSpawnFillIn::default();
+    fill_in.hold_for_replay(true);
+    fill_in.observe(0, &wave, &nobody_here, &HashSet::new(), &copyable);
+    fill_in.hold_for_replay(false);
+    let early = fill_in.observe(
+        FIGHT_SPAWN_FILL_IN_GRACE_MS - 1,
+        &wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert!(early.due.is_empty());
+    let due = fill_in.observe(
+        FIGHT_SPAWN_FILL_IN_GRACE_MS,
+        &wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert_eq!(due.due.len(), wave.len());
+}
+
+#[test]
+fn a_fill_in_due_on_the_ms_the_replay_pops_waits_for_a_later_tick() {
+    let wave: Vec<EnemyId> = (24..27).map(group_5_id).collect();
+    let copyable: HashSet<EnemyId> = wave.iter().copied().collect();
+    let nobody_here = HashSet::new();
+    let mut fill_in = FightSpawnFillIn::default();
+    fill_in.hold_for_replay(true);
+    fill_in.observe(0, &wave, &nobody_here, &HashSet::new(), &copyable);
+    let due_ms = FIGHT_SPAWN_FILL_IN_GRACE_MS;
+    let held = fill_in.observe(due_ms, &wave, &nobody_here, &HashSet::new(), &copyable);
+    assert!(held.due.is_empty(), "the entry is still in the stream");
+    fill_in.hold_for_replay(false);
+    let same_ms = fill_in.observe(due_ms, &wave, &nobody_here, &HashSet::new(), &copyable);
+    assert!(
+        same_ms.due.is_empty(),
+        "the tick the entry ran makes no copy"
+    );
+    let later = fill_in.observe(due_ms + 16, &wave, &nobody_here, &HashSet::new(), &copyable);
+    assert_eq!(
+        later.due.len(),
+        wave.len(),
+        "ids still missing fill in next tick"
+    );
+}
+
+#[test]
+fn an_entry_the_stream_gives_up_ends_the_hold_however_long_it_lasted() {
+    let wave: Vec<EnemyId> = (24..27).map(group_5_id).collect();
+    let copyable: HashSet<EnemyId> = wave.iter().copied().collect();
+    let nobody_here = HashSet::new();
+    let mut fill_in = FightSpawnFillIn::default();
+    fill_in.hold_for_replay(true);
+    fill_in.observe(0, &wave, &nobody_here, &HashSet::new(), &copyable);
+    let long_ms = 10 * FIGHT_SPAWN_FILL_IN_GRACE_MS;
+    let held = fill_in.observe(long_ms, &wave, &nobody_here, &HashSet::new(), &copyable);
+    assert!(held.due.is_empty(), "no cap: held as long as the entry is");
+    fill_in.hold_for_replay(false);
+    fill_in.observe(
+        long_ms + 16,
+        &wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    let after = fill_in.observe(
+        long_ms + 32,
+        &wave,
+        &nobody_here,
+        &HashSet::new(),
+        &copyable,
+    );
+    assert_eq!(after.due.len(), wave.len());
 }

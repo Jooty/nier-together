@@ -1,5 +1,6 @@
 use automata_game::event_follow::{
     EventCall, EventId, EventMachine, EventReadings, EventSend, EventStep, SkipPrompt,
+    partner_pause_ended_line,
 };
 use automata_game::load_gate::StoryPlace;
 use automata_game::travel::JumpRole;
@@ -32,6 +33,8 @@ fn readings(now_ms: u64) -> EventReadings {
         local_unattended: None,
         skip_asks_heard: Vec::new(),
         local_event_pause_open: false,
+        local_event_skip_taking: false,
+        clocks_heard: Vec::new(),
         pauses_heard: Vec::new(),
         progress: None,
     }
@@ -64,21 +67,11 @@ fn partner_pauses(machine: &mut EventMachine, id: EventId, paused: bool, now_ms:
 #[test]
 fn an_own_event_pause_is_told_once_when_it_opens_and_once_when_it_closes() {
     let mut machine = playing_machine(true);
-    let open = || EventReadings {
+    let open = |now_ms| EventReadings {
         local_event_pause_open: true,
-        ..readings(0)
+        ..readings(now_ms)
     };
-    assert!(
-        pause_sends(&machine.step(&EventReadings {
-            now_ms: 100,
-            ..open()
-        }))
-        .is_empty()
-    );
-    let opened = machine.step(&EventReadings {
-        now_ms: 250,
-        ..open()
-    });
+    let opened = machine.step(&open(100));
     assert_eq!(
         pause_sends(&opened),
         vec![EventSend::Pause {
@@ -86,13 +79,9 @@ fn an_own_event_pause_is_told_once_when_it_opens_and_once_when_it_closes() {
             paused: true
         }]
     );
-    let still = machine.step(&EventReadings {
-        now_ms: 300,
-        ..open()
-    });
-    assert!(pause_sends(&still).is_empty());
-    assert!(pause_sends(&machine.step(&readings(400))).is_empty());
-    let closed = machine.step(&readings(550));
+    assert!(pause_sends(&machine.step(&open(150))).is_empty());
+    assert!(pause_sends(&machine.step(&open(300))).is_empty());
+    let closed = machine.step(&readings(400));
     assert_eq!(
         pause_sends(&closed),
         vec![EventSend::Pause {
@@ -100,7 +89,7 @@ fn an_own_event_pause_is_told_once_when_it_opens_and_once_when_it_closes() {
             paused: false
         }]
     );
-    assert!(pause_sends(&machine.step(&readings(650))).is_empty());
+    assert!(pause_sends(&machine.step(&readings(500))).is_empty());
 }
 
 #[test]
@@ -181,7 +170,7 @@ fn a_partner_pause_for_another_event_does_not_pause_this_one() {
 }
 
 #[test]
-fn an_own_open_pause_takes_no_call_and_the_hold_comes_back_when_it_closes() {
+fn an_own_open_pause_takes_no_call_and_the_hold_comes_back_in_the_tick_it_closes() {
     let mut machine = playing_machine(true);
     let open = EventReadings {
         local_event_pause_open: true,
@@ -191,24 +180,19 @@ fn an_own_open_pause_takes_no_call_and_the_hold_comes_back_when_it_closes() {
         now_ms: 100,
         ..open.clone()
     });
-    machine.step(&EventReadings {
-        now_ms: 250,
-        ..open.clone()
-    });
     let heard = machine.step(&EventReadings {
         now_ms: 300,
         pauses_heard: vec![(event(1), true)],
         ..open.clone()
     });
     assert!(heard.calls.is_empty());
-    machine.step(&readings(400));
-    let closed = machine.step(&readings(550));
+    let closed = machine.step(&readings(400));
     assert_eq!(closed.calls, vec![EventCall::PauseClock]);
-    assert!(machine.step(&readings(650)).calls.is_empty());
+    assert!(machine.step(&readings(500)).calls.is_empty());
 }
 
 #[test]
-fn the_partner_resuming_while_the_own_pause_is_open_makes_no_call() {
+fn the_partner_resuming_while_the_own_pause_is_open_makes_no_call_until_the_own_pause_closes() {
     let mut machine = playing_machine(true);
     partner_pauses(&mut machine, event(1), true, 100);
     let open = EventReadings {
@@ -216,18 +200,37 @@ fn the_partner_resuming_while_the_own_pause_is_open_makes_no_call() {
         ..readings(200)
     };
     machine.step(&open);
-    machine.step(&EventReadings {
-        now_ms: 350,
-        ..open.clone()
-    });
     let resumed = machine.step(&EventReadings {
         now_ms: 400,
         pauses_heard: vec![(event(1), false)],
         ..open
     });
     assert!(resumed.calls.is_empty());
-    machine.step(&readings(500));
+    let closed = machine.step(&readings(500));
+    assert_eq!(closed.calls, vec![EventCall::ResumeClock]);
     assert!(machine.step(&readings(700)).calls.is_empty());
+}
+
+#[test]
+fn an_own_pause_that_opened_over_no_hold_leaves_the_resume_to_the_game() {
+    let mut machine = playing_machine(true);
+    let open = EventReadings {
+        local_event_pause_open: true,
+        ..readings(100)
+    };
+    machine.step(&open);
+    machine.step(&EventReadings {
+        now_ms: 200,
+        pauses_heard: vec![(event(1), true)],
+        ..open.clone()
+    });
+    let released = EventReadings {
+        now_ms: 300,
+        pauses_heard: vec![(event(1), false)],
+        ..open
+    };
+    assert!(machine.step(&released).calls.is_empty());
+    assert!(machine.step(&readings(400)).calls.is_empty());
 }
 
 #[test]
@@ -262,20 +265,18 @@ fn has_line(step: &EventStep, text: &str) -> bool {
 }
 
 #[test]
-fn a_pause_opened_while_no_cutscene_plays_says_once_that_it_is_not_shared() {
+fn a_pause_with_no_cutscene_sends_no_event_pause_and_says_once_the_world_stop_tells_it() {
     let mut machine = EventMachine::new(true).with_event_pause(true);
     machine.step(&readings(0));
     let open = |now_ms| EventReadings {
         local_event_pause_open: true,
         ..readings(now_ms)
     };
-    let first = machine.step(&open(100));
-    assert!(!has_line(&first, "the pause opened here"));
-    let held = machine.step(&open(300));
+    let held = machine.step(&open(100));
     assert!(pause_sends(&held).is_empty());
     assert!(has_line(
         &held,
-        "the pause opened here while no cutscene plays, the partner is not told"
+        "the pause opened here while no cutscene plays, so it is not an event pause: the world stop tells the partner"
     ));
     let still = machine.step(&open(400));
     assert!(!has_line(&still, "the pause opened here"));
@@ -289,8 +290,7 @@ fn a_pause_opened_during_a_cutscene_outside_the_rule_says_why_it_is_not_shared()
         partner_present: false,
         ..readings(now_ms)
     };
-    machine.step(&open(100));
-    let held = machine.step(&open(300));
+    let held = machine.step(&open(100));
     assert!(pause_sends(&held).is_empty());
     assert!(has_line(
         &held,
@@ -357,16 +357,11 @@ fn a_hold_ends_on_the_first_tick_a_resume_could_be_dropped() {
 #[test]
 fn a_pause_is_told_while_neither_copy_has_been_free_yet() {
     let mut machine = playing_machine(true);
-    let open = EventReadings {
+    let step = machine.step(&EventReadings {
         local_event_pause_open: true,
         local_in_play: false,
         partner_in_play: false,
         ..readings(100)
-    };
-    machine.step(&open);
-    let step = machine.step(&EventReadings {
-        now_ms: 260,
-        ..open
     });
     assert_eq!(
         pause_sends(&step),
@@ -390,43 +385,65 @@ fn the_partners_pause_stops_the_clock_while_neither_copy_has_been_free_yet() {
 }
 
 #[test]
-fn flickers_of_the_pause_state_tell_nothing() {
+fn every_edge_is_told_in_its_own_tick_however_short_the_pause_or_the_gap() {
     let mut machine = playing_machine(true);
+    let at = |now_ms: u64, open: bool| EventReadings {
+        local_event_pause_open: open,
+        ..readings(now_ms)
+    };
     let mut told = Vec::new();
-    for (at_ms, open) in [
-        (18_000, false),
-        (18_010, true),
-        (18_043, false),
-        (18_100, false),
-        (24_400, true),
-        (24_433, false),
-        (24_500, false),
-        (30_000, true),
-        (30_033, false),
-        (30_100, false),
-        (30_300, false),
+    for (now_ms, open) in [
+        (1_000, true),
+        (1_016, false),
+        (1_032, true),
+        (1_048, true),
+        (1_064, false),
     ] {
-        told.extend(pause_sends(&machine.step(&EventReadings {
-            local_event_pause_open: open,
-            ..readings(at_ms)
-        })));
+        told.extend(pause_sends(&machine.step(&at(now_ms, open))));
     }
-    assert!(told.is_empty());
+    let opened = EventSend::Pause {
+        id: event(1),
+        paused: true,
+    };
+    let closed = EventSend::Pause {
+        id: event(1),
+        paused: false,
+    };
+    assert_eq!(told, vec![opened, closed, opened, closed]);
 }
 
 #[test]
-fn a_pause_held_past_the_flicker_time_is_told_and_its_resume_waits_as_long() {
+fn the_skip_that_follows_a_pause_counts_as_open() {
     let mut machine = playing_machine(true);
-    let open_at = |at_ms: u64| EventReadings {
-        local_event_pause_open: true,
-        ..readings(at_ms)
+    let at = |now_ms: u64, open: bool, skipping: bool| EventReadings {
+        local_event_pause_open: open,
+        local_event_skip_taking: skipping,
+        ..readings(now_ms)
     };
-    assert!(pause_sends(&machine.step(&open_at(1_000))).is_empty());
-    assert!(pause_sends(&machine.step(&open_at(1_149))).is_empty());
-    assert_eq!(pause_sends(&machine.step(&open_at(1_150))).len(), 1);
-    assert!(pause_sends(&machine.step(&readings(2_000))).is_empty());
-    assert!(pause_sends(&machine.step(&open_at(2_040))).is_empty());
-    assert!(pause_sends(&machine.step(&readings(2_080))).is_empty());
-    assert!(pause_sends(&machine.step(&readings(2_200))).is_empty());
-    assert_eq!(pause_sends(&machine.step(&readings(2_230))).len(), 1);
+    let mut told = pause_sends(&machine.step(&at(100, true, false)));
+    told.extend(pause_sends(&machine.step(&at(200, false, true))));
+    assert_eq!(told.len(), 1);
+    assert_eq!(pause_sends(&machine.step(&at(300, false, false))).len(), 1);
+}
+
+#[test]
+fn the_pause_reading_is_open_from_step_one_of_state_four_and_not_before() {
+    use automata_game::event_follow::{event_pause_is_open, event_skip_is_being_taken};
+    assert!(!event_pause_is_open(Some(4), Some(0)));
+    assert!(event_pause_is_open(Some(4), Some(1)));
+    assert!(event_pause_is_open(Some(4), Some(2)));
+    assert!(!event_pause_is_open(Some(1), Some(1)));
+    assert!(!event_pause_is_open(Some(4), None));
+    assert!(!event_pause_is_open(None, Some(1)));
+    assert!(event_skip_is_being_taken(Some(6)));
+    assert!(!event_skip_is_being_taken(Some(4)));
+}
+
+#[test]
+fn the_line_for_a_pause_released_by_moving_on_names_both_events() {
+    let line = partner_pause_ended_line(event(2), event(5));
+    assert_eq!(
+        line,
+        "event: this copy moved on to event kind 0 id 0x5 sub -1 so the partner's held pause for event kind 0 id 0x2 sub -1 was released"
+    );
 }

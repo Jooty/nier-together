@@ -1180,6 +1180,12 @@ impl GuestFightStream {
         self.replayer.first_pending()
     }
 
+    /// Whether a host entry is pending, queued in the engine or running: the stream still owes
+    /// this window spawns.
+    pub fn host_entry_in_the_stream(&self) -> bool {
+        self.replayer.in_flight() != InFlight::Idle || self.replayer.first_pending().is_some()
+    }
+
     /// Whether entry `seq` waits only because this game's own scene holds it.
     pub fn is_held_for_own_scene(&self, seq: u64) -> bool {
         self.entry_held_for_own_scene

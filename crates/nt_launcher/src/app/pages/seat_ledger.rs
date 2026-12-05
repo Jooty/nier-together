@@ -1,15 +1,22 @@
-use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use automata_game::outfit_look::LookKind;
+use eframe::egui::{
+    Align2, Color32, Id, Label, Pos2, Rect, RichText, Stroke, Ui, UiBuilder, pos2, vec2,
+};
 use nt_launcher_core::{Easing, STATUS_INVERT_MS};
 
 use crate::app::motion::{changed_since, with_clock};
 use crate::app::pages::status_ink::status_ink;
 use crate::app::palette::{hairline, ink, ink_muted, ink_unavailable, sand};
-use crate::app::parts::caps_galley;
-use crate::app::style::body_font;
+use crate::app::parts::{StepDirection, caps_galley, stepper_line};
+use crate::app::style::{body_font, small_font};
 use crate::lobby::PlayerStatus;
 
-pub(super) const LEDGER_ROW_HEIGHT_PX: f32 = 32.0;
+const LEDGER_ROW_HEIGHT_PX: f32 = 32.0;
+const LEDGER_ROW_WITH_LOOKS_HEIGHT_PX: f32 = 26.0;
+const LOOK_STEPPER_HEIGHT_PX: f32 = 30.0;
 const LEDGER_SIDE_PADDING_PX: f32 = 14.0;
+const LOOK_NOTE_HEIGHT_PX: f32 = 36.0;
+const LOOK_NOTE_TOP_GAP_PX: f32 = 4.0;
 const LOCAL_PING_TEXT: &str = "Local";
 const NOTHING_YET_TEXT: &str = "-";
 const STATUS_SALT: &str = "seat-status";
@@ -27,24 +34,91 @@ pub(super) enum PingCell {
     Unknown,
 }
 
-/// The facts under a seat: CHARACTER, STATUS and PING.
+pub(super) struct LookCell {
+    pub kind: LookKind,
+    pub label: String,
+    pub enabled: bool,
+}
+
+/// The look lines under CHARACTER: only your own card has them, the other card keeps the space free.
+pub(super) enum LookRows {
+    Absent,
+    Gap(usize),
+    Choices { cells: Vec<LookCell>, note: String },
+}
+
+/// The facts under a seat: CHARACTER, the look lines (your own card), STATUS and PING.
 pub(super) struct SeatLedger {
     pub character: CharacterCell,
+    pub looks: LookRows,
     pub status: Option<PlayerStatus>,
     pub ping: PingCell,
 }
 
-pub(super) fn draw_seat_ledger(ui: &mut Ui, rect: Rect, ledger: &SeatLedger, seat_number: usize) {
-    let keys = ["Character", "Status", "Ping"];
-    for (index, key) in keys.into_iter().enumerate() {
+enum LedgerLine {
+    Character,
+    Look(usize),
+    Status,
+    Ping,
+}
+
+impl LookRows {
+    fn count(&self) -> usize {
+        match self {
+            Self::Absent => 0,
+            Self::Gap(count) => *count,
+            Self::Choices { cells, .. } => cells.len(),
+        }
+    }
+}
+
+impl SeatLedger {
+    pub fn height(&self) -> f32 {
+        let looks = self.looks.count();
+        let note = if looks == 0 { 0.0 } else { LOOK_NOTE_HEIGHT_PX };
+        (3 + looks) as f32 * self.row_height() + note
+    }
+
+    fn row_height(&self) -> f32 {
+        if self.looks.count() == 0 {
+            LEDGER_ROW_HEIGHT_PX
+        } else {
+            LEDGER_ROW_WITH_LOOKS_HEIGHT_PX
+        }
+    }
+
+    fn lines(&self) -> Vec<LedgerLine> {
+        let mut lines = vec![LedgerLine::Character];
+        lines.extend((0..self.looks.count()).map(LedgerLine::Look));
+        lines.push(LedgerLine::Status);
+        lines.push(LedgerLine::Ping);
+        lines
+    }
+}
+
+pub(super) fn draw_seat_ledger(
+    ui: &mut Ui,
+    rect: Rect,
+    ledger: &SeatLedger,
+    seat_number: usize,
+) -> Option<(LookKind, StepDirection)> {
+    let lines = ledger.lines();
+    let row_height = ledger.row_height();
+    let mut step = None;
+    for (index, line) in lines.iter().enumerate() {
         let row = Rect::from_min_size(
-            pos2(
-                rect.left(),
-                rect.top() + index as f32 * LEDGER_ROW_HEIGHT_PX,
-            ),
-            vec2(rect.width(), LEDGER_ROW_HEIGHT_PX),
+            pos2(rect.left(), rect.top() + index as f32 * row_height),
+            vec2(rect.width(), row_height),
         );
-        paint_row_frame(ui, row, index + 1 == keys.len());
+        let key = match (line, &ledger.looks) {
+            (LedgerLine::Character, _) => "Character",
+            (LedgerLine::Look(_), LookRows::Gap(_)) => continue,
+            (LedgerLine::Look(at), LookRows::Choices { cells, .. }) => look_key(cells[*at].kind),
+            (LedgerLine::Look(_), LookRows::Absent) => continue,
+            (LedgerLine::Status, _) => "Status",
+            (LedgerLine::Ping, _) => "Ping",
+        };
+        paint_row_frame(ui, row, index + 1 == lines.len());
         let key_galley = caps_galley(ui.painter(), key, ink_muted());
         ui.painter().galley(
             pos2(
@@ -55,12 +129,72 @@ pub(super) fn draw_seat_ledger(ui: &mut Ui, rect: Rect, ledger: &SeatLedger, sea
             ink_muted(),
         );
         let value_right = pos2(row.right() - LEDGER_SIDE_PADDING_PX, row.center().y);
-        match index {
-            0 => draw_character(ui, value_right, &ledger.character),
-            1 => draw_status(ui, value_right, ledger.status, seat_number),
-            _ => draw_ping(ui, value_right, &ledger.ping),
+        match line {
+            LedgerLine::Character => draw_character(ui, value_right, &ledger.character),
+            LedgerLine::Look(at) => {
+                if let Some(direction) = draw_look_stepper(ui, row, &ledger.looks, *at) {
+                    step = Some(direction);
+                }
+            }
+            LedgerLine::Status => draw_status(ui, value_right, ledger.status, seat_number),
+            LedgerLine::Ping => draw_ping(ui, value_right, &ledger.ping),
         }
     }
+    if let LookRows::Choices { note, .. } = &ledger.looks
+        && !note.is_empty()
+    {
+        let top = rect.top() + lines.len() as f32 * row_height + LOOK_NOTE_TOP_GAP_PX;
+        let note_rect = Rect::from_min_max(
+            pos2(rect.left() + LEDGER_SIDE_PADDING_PX, top),
+            pos2(rect.right() - LEDGER_SIDE_PADDING_PX, rect.bottom()),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(note_rect), |ui| {
+            ui.add(
+                Label::new(
+                    RichText::new(note.as_str())
+                        .font(small_font())
+                        .color(ink_muted()),
+                )
+                .wrap(),
+            );
+        });
+    }
+    step
+}
+
+pub(super) fn look_key(kind: LookKind) -> &'static str {
+    match kind {
+        LookKind::Outfit => "Outfit",
+        LookKind::Accessory => "Accessory",
+        LookKind::Hair => "Hair colour",
+        LookKind::PodSkin => "Pod skin",
+        LookKind::GunSkin => "Gun skin",
+        LookKind::ClothState => "Cloth",
+    }
+}
+
+fn draw_look_stepper(
+    ui: &mut Ui,
+    row: Rect,
+    looks: &LookRows,
+    at: usize,
+) -> Option<(LookKind, StepDirection)> {
+    let LookRows::Choices { cells, .. } = looks else {
+        return None;
+    };
+    let cell = &cells[at];
+    let slot = Rect::from_center_size(
+        row.center(),
+        vec2(
+            row.width() - 2.0 * LEDGER_SIDE_PADDING_PX,
+            LOOK_STEPPER_HEIGHT_PX,
+        ),
+    );
+    ui.scope_builder(UiBuilder::new().max_rect(slot), |ui| {
+        stepper_line(ui, "", &cell.label, cell.enabled)
+    })
+    .inner
+    .map(|direction| (cell.kind, direction))
 }
 
 fn paint_row_frame(ui: &Ui, row: Rect, last: bool) {

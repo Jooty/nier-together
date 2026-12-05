@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use kindred_launcher_core::plain_error::{PlainError, plain_error};
 use nt_launcher_core::{
     GuestSeatSync, GuestStartPlan, SeatSource, campaign_file_stem, check_seat, plan_guest_start,
     seat_bytes_of, seat_error_words, session_file_name, session_file_with_seat,
@@ -90,14 +91,17 @@ pub fn prepare_session_file(
     backups: &Path,
     campaign_id: &str,
     from_host: &[u8],
-) -> Result<PreparedSession, String> {
-    let file_name = session_file_name(campaign_id)
-        .ok_or_else(|| format!("the campaign id {campaign_id:?} cannot name a file"))?;
+) -> Result<PreparedSession, PlainError> {
+    let file_name = session_file_name(campaign_id).ok_or_else(|| {
+        PlainError::plain(format!(
+            "the campaign id {campaign_id:?} cannot name a file"
+        ))
+    })?;
     check_seat(from_host).map_err(|error| {
-        format!(
+        PlainError::plain(format!(
             "the host's save failed its checks: {}",
             seat_error_words(error)
-        )
+        ))
     })?;
     let path = save_folder.join(&file_name);
     let existing = std::fs::read(&path).ok();
@@ -115,14 +119,13 @@ pub fn prepare_session_file(
         SeatSource::FromHost => None,
     }
     .unwrap_or_else(|| from_host.to_vec());
-    let blank = fresh_coop_file(Some(template)).map_err(|error| {
-        format!("could not make a blank save file from this machine's saves: {error}")
-    })?;
+    let blank = fresh_coop_file(Some(template))
+        .map_err(|error| plain_error("make a blank save file from this machine's saves", &error))?;
     let file = session_file_with_seat(&blank, &chosen).map_err(|error| {
-        format!(
+        PlainError::plain(format!(
             "could not build the session file: {}",
             seat_error_words(error)
-        )
+        ))
     })?;
     let mut kept_aside = Vec::new();
     let found_elsewhere = |seat: &[u8]| {
@@ -140,16 +143,16 @@ pub fn prepare_session_file(
             REPLACED_SEAT_EXTENSION,
         );
         write_atomically(&target, &old)
-            .map_err(|error| format!("could not keep an older session save aside: {error}"))?;
+            .map_err(|error| plain_error("keep an older session save aside", &error))?;
         kept_aside.push(target);
     }
     if plan.send_back {
         keep_unsent(backups, campaign_id, &chosen)
-            .map_err(|error| format!("could not keep the newer save for the host: {error}"))?;
+            .map_err(|error| plain_error("keep the newer save for the host", &error))?;
     }
     if existing.as_deref() != Some(file.as_slice()) {
         write_atomically(&path, &file)
-            .map_err(|error| format!("could not write the session file: {error}"))?;
+            .map_err(|error| plain_error("write the session file", &error))?;
     }
     let pending = plan.send_back.then(|| chosen.clone());
     Ok(PreparedSession {

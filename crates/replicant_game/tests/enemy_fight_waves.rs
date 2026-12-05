@@ -48,6 +48,7 @@ fn sighting(
         class_id,
         position,
         yaw_radians: 0.0,
+        up: None,
         motion: None,
         hp: max_hp,
         max_hp,

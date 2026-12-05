@@ -323,3 +323,43 @@ fn the_left_body_record_flag_follows_the_flow_step_on_both_exes() {
         );
     }
 }
+
+#[test]
+fn catches_close_together_are_one_kill_area_fall() {
+    use automata_game::defeat::{KILL_AREA_CATCHES_APART_FOR_A_NEW_FALL_MS, KillAreaFalls};
+    let mut falls = KillAreaFalls::new();
+    assert_eq!(falls.note_catch(10_000), Some(1));
+    assert_eq!(falls.note_catch(10_016), None);
+    assert_eq!(
+        falls.note_catch(10_016 + KILL_AREA_CATCHES_APART_FOR_A_NEW_FALL_MS - 1),
+        None
+    );
+}
+
+#[test]
+fn a_catch_after_a_quiet_second_starts_a_new_kill_area_fall() {
+    use automata_game::defeat::{KILL_AREA_CATCHES_APART_FOR_A_NEW_FALL_MS, KillAreaFalls};
+    let mut falls = KillAreaFalls::new();
+    assert_eq!(falls.note_catch(5_000), Some(1));
+    assert_eq!(
+        falls.note_catch(5_000 + KILL_AREA_CATCHES_APART_FOR_A_NEW_FALL_MS),
+        Some(2)
+    );
+    assert_eq!(falls.note_catch(1_000), Some(3));
+}
+
+#[test]
+fn the_kill_area_query_starts_alike_on_both_exes() {
+    use automata_game::address::KILL_AREA_AT_POSITION_FUNCTION;
+    use automata_game::defeat::KILL_AREA_AT_POSITION_FUNCTION_START;
+    assert_eq!(
+        KILL_AREA_AT_POSITION_FUNCTION.rva(ExeVariant::Main),
+        0x38_9B70
+    );
+    assert_eq!(
+        KILL_AREA_AT_POSITION_FUNCTION.rva(ExeVariant::Compat),
+        0x38_3D00
+    );
+    // MinHook needs at least five whole bytes of the start to move.
+    assert!(KILL_AREA_AT_POSITION_FUNCTION_START.len() >= 5);
+}

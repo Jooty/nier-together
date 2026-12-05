@@ -2,16 +2,16 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use automata_game::build::variant_of_image_size;
-use automata_game::enemies::GeneratorCountWatch;
 use automata_game::enemies::{
     Census, DefeatWatch, ENEMY_CENSUS_INTERVAL_MS, ENTITY_TABLE_IS_READ_EVERY_MS, EnemyHit,
-    EnemyId, EnemySighting, GeneratorCensus, GeneratorSetComparison, GuestHealthStep, HitLedger,
-    HostSpawns, LiveGeneratorsAssembly, LiveGeneratorsPacer,
-    MOST_UNPLACED_ENEMIES_NAMED_IN_ONE_LINE, MismatchPlaces, MismatchWatch, RosterAssembly,
-    RosterHistory, RosterMismatch, RosterPacer, UnplacedEnemyFacts, amount_in_the_hosts_scale,
-    distinct_sightings, enemies_of_one_object_in_a_roster, guest_health_step, roster_mismatches,
-    unplaced_enemy_line,
+    EnemyId, EnemyNote, EnemySighting, FALLBACK_LINES_LOGGED_PER_MINUTE, FallbackGuest,
+    FallbackHost, GeneratorCensus, GeneratorSetComparison, GuestHealthStep, HitLedger, HostSpawns,
+    LiveGeneratorsAssembly, LiveGeneratorsPacer, MOST_UNPLACED_ENEMIES_NAMED_IN_ONE_LINE,
+    MismatchPlaces, MismatchWatch, RosterAssembly, RosterHistory, RosterMismatch, RosterPacer,
+    UnplacedEnemyFacts, amount_in_the_hosts_scale, distinct_sightings,
+    enemies_of_one_object_in_a_roster, guest_health_step, roster_mismatches, unplaced_enemy_line,
 };
+use automata_game::enemies::{GeneratorCountWatch, GeneratorRepair};
 use automata_game::enemy_lead::HOLD_LIFTS_AFTER_THE_HOSTS_SILENCE_MS;
 use automata_game::minute_line_budget::MinuteLineBudget;
 use automata_game::save_redirect::SaveRole;
@@ -31,10 +31,11 @@ use crate::enemies_driver::{
 use crate::game_calls::{EnemyReading, GameCalls, PlacedEnemies, UnplacedEnemy};
 use crate::game_hooks::set_counts_follow_the_host;
 use crate::game_hooks::{
-    SharedEnemy, install_enemy_ai_hold, install_enemy_hits, install_generator_leave_test,
-    install_generator_spawns, set_shared_enemies, take_reported_enemy_hits,
-    while_a_heard_hit_is_applied,
+    SharedEnemy, install_boss_volley_hook, install_bullet_probe, install_enemy_ai_hold,
+    install_enemy_hits, install_generator_leave_test, install_generator_spawns, set_shared_enemies,
+    take_reported_enemy_hits, while_a_heard_hit_is_applied,
 };
+use crate::hud::note_pingable_enemies;
 use crate::net::{
     AutomataNet, SessionModeExt, handle, local_in_play, local_story_place, partner_place_of,
 };
@@ -51,6 +52,8 @@ impl EnemiesDriver {
         self.renew_the_leave_test_rule(now_ms, connected);
         self.take_leads(net);
         self.follow_the_lead(now_ms);
+        self.send_boss_poses(net, now_ms);
+        self.send_boss_volleys(net);
         if self
             .last_census_ms
             .is_some_and(|at_ms| now_ms.saturating_sub(at_ms) < ENEMY_CENSUS_INTERVAL_MS)
@@ -65,6 +68,14 @@ impl EnemiesDriver {
         };
         let mut readings = placed.readings.clone();
         readings.extend(self.share_spawns(net, now_ms, connected));
+        let unnamed = self.share_unnamed_enemies(net, now_ms, connected, &readings);
+        readings.extend(unnamed);
+        note_pingable_enemies(
+            readings
+                .iter()
+                .filter(|reading| !reading.sighting.is_defeated())
+                .map(|reading| (reading.sighting.id, reading.body)),
+        );
         let all: Vec<EnemySighting> = readings.iter().map(|reading| reading.sighting).collect();
         let (roster, doubled) = distinct_sightings(&all);
         log_all(self.census.note(now_ms, &roster, &doubled));
@@ -106,6 +117,7 @@ impl EnemiesDriver {
         }
         self.heard_defeats_not_forced.clear();
         self.note_link_change_for_spawns(connected);
+        self.forget_unnamed_enemies();
         self.stop_leading();
         log_line(if connected {
             "enemies: linked, this copy's list of placed enemies goes to the other copy"
@@ -125,6 +137,10 @@ impl EnemiesDriver {
                     | Message::EnemyGone(_)
                     | Message::GeneratorStates(_)
                     | Message::LiveGenerators(_)
+                    | Message::GeneratorAliveSet(_)
+                    | Message::GeneratorSpawnsAsk(_)
+                    | Message::BossVolley { .. }
+                    | Message::EnemyNote(EnemyNote::Fallbacks(_))
             )
         });
         if self.role == SaveRole::Guest && !enemy_messages.is_empty() {
@@ -144,7 +160,7 @@ impl EnemiesDriver {
                 }
                 Message::EnemyDefeated(id) if self.role == SaveRole::Guest => {
                     self.defeats.hear(id);
-                    self.hear_defeat_of_a_spawn(id);
+                    self.hear_defeat_of_a_spawn(id, now_ms);
                     self.wait_to_see_the_defeat_forced(id, now_ms);
                     self.log_share_line(format!(
                         "enemies: the host says {} is defeated",
@@ -152,7 +168,7 @@ impl EnemiesDriver {
                     ));
                 }
                 Message::EnemySpawned(spawn) if self.role == SaveRole::Guest => {
-                    self.hear_spawn(spawn);
+                    self.hear_spawn(spawn, now_ms);
                 }
                 Message::EnemyGone(id) if self.role == SaveRole::Guest => {
                     self.hear_gone(id, now_ms);
@@ -162,6 +178,20 @@ impl EnemiesDriver {
                 }
                 Message::LiveGenerators(part) if self.role == SaveRole::Guest => {
                     self.hear_live_generators(part);
+                }
+                Message::GeneratorAliveSet(set) if self.role == SaveRole::Guest => {
+                    self.hear_alive_set(set, now_ms);
+                }
+                Message::BossVolley { id } if self.role == SaveRole::Guest => {
+                    self.lead.volleys_heard.push(id);
+                }
+                Message::GeneratorSpawnsAsk(ask) if self.role == SaveRole::Host => {
+                    self.answer_a_spawns_ask(net, &ask);
+                }
+                Message::EnemyNote(EnemyNote::Fallbacks(enemies))
+                    if self.role == SaveRole::Guest =>
+                {
+                    self.fallback_guest.hear(now_ms, &enemies);
                 }
                 _ => {}
             }
@@ -535,11 +565,12 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
     let Some(variant) = variant_of_image_size(build.size_of_image()) else {
         return;
     };
+    let calls = GameCalls::new(build, variant);
+    install_bullet_probe(calls);
     if settings.link_port.is_none() || !settings.enemy_share.lists_enemies() {
         log_line("enemies: off (no link port, or the setting shared_enemies is off)");
         return;
     }
-    let calls = GameCalls::new(build, variant);
     let health_is_shared =
         settings.enemy_share.shares_health() && install_enemy_hits(calls, settings.role);
     let generators_are_hooked = install_generator_spawns(calls);
@@ -617,6 +648,12 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
         leftovers_taken_away: HashSet::new(),
         counts_follow_the_host,
         generator_counts: GeneratorCountWatch::default(),
+        generator_repair: GeneratorRepair::default(),
+        fallback_host: FallbackHost::default(),
+        fallback_guest: FallbackGuest::default(),
+        fallback_ids: Vec::new(),
+        fallback_read_at_ms: None,
+        fallback_lines: MinuteLineBudget::new(FALLBACK_LINES_LOGGED_PER_MINUTE),
     });
 }
 
@@ -634,6 +671,7 @@ fn lead_state_installed(calls: GameCalls, health_is_shared: bool) -> LeadState {
         return LeadState::default();
     }
     let (states_are_hooked, targets_are_hooked) = install_enemy_ai_hold(calls);
+    let volleys_are_hooked = install_boss_volley_hook(calls);
     log_line(&format!(
         "enemies: while linked the host leads every shared enemy: place, facing and state ten times a second, the guest's own state starts held: {states_are_hooked}, targets picked on the host: {targets_are_hooked}; a hold lifts after {HOLD_LIFTS_AFTER_THE_HOSTS_SILENCE_MS} ms without the host's word (every step of it is a guess until it has run)"
     ));
@@ -641,6 +679,7 @@ fn lead_state_installed(calls: GameCalls, health_is_shared: bool) -> LeadState {
         active: true,
         states_are_hooked,
         targets_are_hooked,
+        volleys_are_hooked,
         ..LeadState::default()
     }
 }

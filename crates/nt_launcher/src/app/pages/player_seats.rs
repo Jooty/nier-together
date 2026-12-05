@@ -1,4 +1,5 @@
 use crate::app::NierLauncherExt;
+use crate::app::OutfitMemoryExt;
 use eframe::egui::{Id, Rect, Ui, pos2};
 use nt_launcher_core::{
     ART_FADE_MS, Easing, HATCH_DRIFT_MS_PER_PX, SEAT_ENTER_MS, SEAT_FIRST_DELAY_MS,
@@ -9,13 +10,14 @@ use crate::app::NierLauncher;
 use crate::app::motion::{changed_since, entering, page_section, page_since, with_clock};
 use crate::app::pages::players_heading::{PLAYERS_HEADING_HEIGHT_PX, players_heading};
 use crate::app::pages::seat::{Seat, SeatName, draw_seat};
-use crate::app::pages::seat_ledger::{CharacterCell, PingCell, SeatLedger};
-use crate::app::parts::HATCH_STEP_ALONG_PX;
+use crate::app::pages::seat_ledger::{CharacterCell, LookCell, LookRows, PingCell, SeatLedger};
+use crate::app::parts::{HATCH_STEP_ALONG_PX, StepDirection};
 use crate::home::{BannerArtState, bundled_portrait};
 use crate::lobby::{
     PlayerRole, PlayerRow, RowInputs, body_label, character_id_for_body, lobby_picks_character_id,
     player_rows,
 };
+use crate::outfits::OutfitChoice;
 
 const HEADING_TO_SEATS_GAP_PX: f32 = 14.0;
 const SEAT_GAP_PX: f32 = 28.0;
@@ -64,6 +66,8 @@ pub(super) fn draw_player_seats(ui: &mut Ui, launcher: &mut NierLauncher, facts:
         bundled_portrait(profile.game_id, id).is_some()
     });
     let hatch_shift_px = hatch_drift(ui, facts.open_seat_waiting);
+    let own_choices = launcher.look_choices(viewer_is_guest);
+    let mut outfit_step = None;
     for (index, role) in roles.into_iter().enumerate() {
         let rect = Rect::from_min_max(
             pos2(
@@ -86,8 +90,12 @@ pub(super) fn draw_player_seats(ui: &mut Ui, launcher: &mut NierLauncher, facts:
             )
         });
         let ledger = match row {
-            Some(row) => ledger_for(launcher, row),
-            None => open_ledger(),
+            Some(row) => ledger_for(
+                launcher,
+                row,
+                look_rows(launcher, &own_choices, row.you, viewer_is_guest),
+            ),
+            None => open_ledger(look_rows(launcher, &own_choices, false, viewer_is_guest)),
         };
         let name = match row {
             Some(row) if row.you && own_seat.editable => {
@@ -115,9 +123,16 @@ pub(super) fn draw_player_seats(ui: &mut Ui, launcher: &mut NierLauncher, facts:
                 SeatPicture::KeyArt(_) => art.clone(),
             };
         let crop = pictures[index].crop();
-        entering(ui, since, delay_ms, SEAT_ENTER_MS, |ui| {
-            draw_seat(ui, rect, seat, picture.as_ref(), crop);
+        let step = entering(ui, since, delay_ms, SEAT_ENTER_MS, |ui| {
+            draw_seat(ui, rect, seat, picture.as_ref(), crop)
         });
+        outfit_step = outfit_step.or(step);
+    }
+    if let Some((kind, direction)) = outfit_step
+        && let Some(choice) = own_choices.iter().find(|choice| choice.kind == kind)
+    {
+        let wanted = choice.neighbour(direction == StepDirection::Forward).value;
+        launcher.choose_look(choice.slot, kind, wanted);
     }
 }
 
@@ -157,7 +172,32 @@ fn seat_character_id(launcher: &NierLauncher, row: &PlayerRow) -> Option<&'stati
         .map(|character| character.id)
 }
 
-fn ledger_for(launcher: &NierLauncher, row: &PlayerRow) -> SeatLedger {
+fn look_rows(
+    launcher: &NierLauncher,
+    choices: &[OutfitChoice],
+    you: bool,
+    viewer_is_guest: bool,
+) -> LookRows {
+    if choices.is_empty() {
+        return LookRows::Absent;
+    }
+    if !you {
+        return LookRows::Gap(choices.len());
+    }
+    LookRows::Choices {
+        cells: choices
+            .iter()
+            .map(|choice| LookCell {
+                kind: choice.kind,
+                label: choice.selected_label().to_owned(),
+                enabled: choice.usable(),
+            })
+            .collect(),
+        note: launcher.look_notes(choices, viewer_is_guest).join(" "),
+    }
+}
+
+fn ledger_for(launcher: &NierLauncher, row: &PlayerRow, looks: LookRows) -> SeatLedger {
     let label = if lobby_picks_character_id(launcher.profile) {
         campaign_character(launcher.profile, row.role == PlayerRole::Guest)
             .map_or("", |character| character.label)
@@ -189,14 +229,16 @@ fn ledger_for(launcher: &NierLauncher, row: &PlayerRow) -> SeatLedger {
     };
     SeatLedger {
         character,
+        looks,
         status: Some(status),
         ping,
     }
 }
 
-fn open_ledger() -> SeatLedger {
+fn open_ledger(looks: LookRows) -> SeatLedger {
     SeatLedger {
         character: CharacterCell::Empty,
+        looks,
         status: None,
         ping: PingCell::Unknown,
     }

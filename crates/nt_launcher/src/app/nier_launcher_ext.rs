@@ -5,9 +5,11 @@ use crate::lobby::{NameError, PlayerStatus};
 use crate::net::{LauncherEvent, LauncherNet, LobbyReady, PlayerSettings};
 use crate::saves::SlotSummary;
 use eframe::egui::Context;
+use kindred_launcher_core::plain_error::PlainError;
 use nt_launcher_core::StartGateStep;
-use nt_launcher_core::{Character, SeatNameChoice};
+use nt_launcher_core::{Character, GameProfile, SeatNameChoice};
 use replicant_proto::CampaignCard;
+use replicant_proto::GameReadiness;
 use replicant_proto::PartnerBody;
 
 pub trait NierLauncherExt {
@@ -88,6 +90,8 @@ pub trait NierLauncherExt {
 
     fn guest_plays_a_seat(&self) -> bool;
 
+    fn guest_session_path(&self) -> Option<std::path::PathBuf>;
+
     fn campaign_card(&self) -> Option<&CampaignCard>;
 
     fn host_start_waiting(&self) -> bool;
@@ -104,6 +108,18 @@ pub trait NierLauncherExt {
 
     fn step_seat_round(&mut self, net: &dyn LauncherNet, now_seconds: f64);
 
+    fn step_guest_launch(&mut self, now_seconds: f64);
+
+    /// Starts the game through Steam with no co-op, for a game the mod does not support since it changed.
+    fn play_without_coop(&mut self, profile: &'static GameProfile) -> Result<(), String>;
+
+    /// The game reported another protocol than this launcher's, so its hook is from another build.
+    fn mark_hook_as_another_build(&mut self);
+
+    /// Follows a refresh of the home rows: a test host's rows stand in for the found ones, and a hook of
+    /// another build keeps the mod outdated.
+    fn follow_refreshed_cards(&mut self);
+
     fn before_leaving(&mut self, net: &dyn LauncherNet);
 }
 
@@ -114,7 +130,15 @@ pub(crate) trait NierLauncherSteps {
 
     fn peer_character_id(&self) -> Option<&'static str>;
 
-    fn start_as_guest(&mut self);
+    fn start_as_guest(&mut self, mode: u8);
+
+    fn step_guest_start(&mut self, now_seconds: f64);
+
+    fn active_installed_build(&self) -> Option<String>;
+
+    fn remember_host_start(&mut self, net: &dyn LauncherNet, mode: u8);
+
+    fn watched_game_readiness(&self) -> GameReadiness;
 
     fn begin_game_launch(&mut self);
 
@@ -150,7 +174,7 @@ pub(crate) trait NierLauncherSteps {
 
     fn start_game_log(&mut self, role: Role) -> Option<String>;
 
-    fn fail_second_copy(&mut self, message: String);
+    fn fail_second_copy(&mut self, plain: PlainError);
 
     fn poll_second_copy(&mut self);
 

@@ -9,6 +9,7 @@ use crate::app::pages::lobby_layout::lobby_layout;
 use crate::app::pages::lobby_options::draw_lobby_options;
 use crate::app::pages::mode_menu::draw_mode_menu;
 use crate::app::pages::newest_save_card::draw_newest_save_card;
+use crate::app::pages::outfit_choice::draw_look_choices;
 use crate::app::pages::player_seats::{SeatFacts, draw_player_seats};
 use crate::app::pages::save_menu::draw_save_menu;
 use crate::app::{NetForms, NierLauncher};
@@ -18,6 +19,7 @@ const MODES_TO_OPTIONS_GAP_PX: f32 = 26.0;
 pub(super) const OPEN_SEAT_IDLE: &str = "Open";
 const OPEN_SEAT_JOINING: &str = "Joining";
 const OPEN_SEAT_WAITING: &str = "Waiting";
+const OPTIONS_TO_LOOKS_GAP_PX: f32 = 4.0;
 const LOBBY_BAR_SECTION: usize = 2;
 
 /// What the lobby's left column opens with: the game's modes on New game, the host's saves on Continue, the
@@ -37,6 +39,13 @@ pub(super) fn draw_campaign_lobby(
     menu: LobbyMenu,
 ) {
     let layout = lobby_layout(ui.max_rect(), ui.ctx().content_rect());
+    let campaign = current_mode(launcher.profile, launcher.session.link.rules)
+        .is_none_or(|mode| mode.is_campaign());
+    let state = forms.net.status().state;
+    let peer_name = match &state {
+        NetState::Connected { peer_name } => Some(peer_name.as_str()),
+        _ => None,
+    };
     ui.scope_builder(UiBuilder::new().max_rect(layout.menu), |ui| {
         ScrollArea::vertical()
             .id_salt("lobby-menu-column")
@@ -51,15 +60,13 @@ pub(super) fn draw_campaign_lobby(
                 });
                 ui.add_space(MODES_TO_OPTIONS_GAP_PX);
                 page_section(ui, 1, |ui| draw_lobby_options(ui, launcher, forms));
+                if !campaign {
+                    ui.add_space(OPTIONS_TO_LOOKS_GAP_PX);
+                    let guest = launcher.session.link.guest;
+                    page_section(ui, 1, |ui| draw_look_choices(ui, launcher, guest));
+                }
             });
     });
-    let campaign = current_mode(launcher.profile, launcher.session.link.rules)
-        .is_none_or(|mode| mode.is_campaign());
-    let state = forms.net.status().state;
-    let peer_name = match &state {
-        NetState::Connected { peer_name } => Some(peer_name.as_str()),
-        _ => None,
-    };
     let open_seat_name = match &state {
         NetState::Idle | NetState::Failed(_) => OPEN_SEAT_IDLE,
         NetState::Joining => OPEN_SEAT_JOINING,

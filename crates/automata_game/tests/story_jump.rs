@@ -23,7 +23,9 @@ fn the_landing_of_each_row_is_the_one_the_list_names() {
         .iter()
         .filter_map(|jump| match jump.landing {
             Landing::NewGame => Some((jump.id, None)),
-            Landing::ChapterRecord(record) => Some((jump.id, Some(record))),
+            Landing::ChapterRecord(record) | Landing::SubPhaseAfterRecord { record, .. } => {
+                Some((jump.id, Some(record)))
+            }
             Landing::NotReady(_) => None,
         })
         .collect();
@@ -32,6 +34,8 @@ fn the_landing_of_each_row_is_the_one_the_list_names() {
         [
             (10, None),
             (40, Some(2)),
+            (50, Some(2)),
+            (60, Some(2)),
             (70, Some(4)),
             (100, Some(5)),
             (120, Some(6)),
@@ -47,7 +51,7 @@ fn the_rows_that_need_reverse_engineering_show_as_not_ready() {
         .filter(|jump| menu_label(jump).ends_with("(not ready)"))
         .map(|jump| jump.id)
         .collect();
-    assert_eq!(not_ready, [20, 30, 50, 60, 80, 90, 110, 130]);
+    assert_eq!(not_ready, [20, 30, 80, 90, 110, 130]);
 }
 
 #[test]
@@ -60,7 +64,13 @@ fn a_not_ready_row_does_nothing_and_says_why() {
 #[test]
 fn a_chapter_row_asks_for_a_session_jump_to_its_start_index() {
     let outcome = press_outcome(story_jump_by_id(120).unwrap(), Some(41)).unwrap();
-    assert_eq!(outcome, PressOutcome::SessionJump { start_index: 41 });
+    assert_eq!(
+        outcome,
+        PressOutcome::SessionJump {
+            start_index: 41,
+            jump: *story_jump_by_id(120).unwrap()
+        }
+    );
 }
 
 #[test]
@@ -79,4 +89,32 @@ fn the_first_row_is_the_new_game_and_needs_no_index() {
 #[test]
 fn an_unknown_id_is_not_a_jump() {
     assert!(story_jump_by_id(150).is_none());
+}
+
+#[test]
+fn the_first_saw_lands_record_2_then_asks_for_the_boss_sub_phase() {
+    let jump = story_jump_by_id(60).unwrap();
+    let Landing::SubPhaseAfterRecord { record, sub_phase } = jump.landing else {
+        panic!("{:?}", jump.landing);
+    };
+    assert_eq!(record, 2);
+    assert_eq!(sub_phase.name, "00_70_A_RobotM_Pro_ArmBoss_1st");
+    assert!(sub_phase.opening_event.is_some());
+    assert_eq!(
+        press_outcome(jump, Some(7)).unwrap(),
+        PressOutcome::SessionJump {
+            start_index: 7,
+            jump: *jump
+        }
+    );
+    assert!(press_outcome(jump, None).is_err());
+}
+
+#[test]
+fn every_sub_phase_name_fits_the_games_name_buffer() {
+    for jump in OPEN_STORY_JUMPS {
+        if let Landing::SubPhaseAfterRecord { sub_phase, .. } = jump.landing {
+            assert!(sub_phase.name.len() <= 31, "{}", sub_phase.name);
+        }
+    }
 }

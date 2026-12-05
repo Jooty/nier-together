@@ -11,6 +11,7 @@ fn enemy(group: u16, ordinal: u16) -> EnemyState {
         id: EnemyId { group, ordinal },
         position: [10.0, -2.5, 300.0],
         yaw_radians: 0.75,
+        up: None,
         motion: Some(MotionState {
             index: 4,
             frame: 12.0,
@@ -31,6 +32,7 @@ fn widest_enemy() -> EnemyState {
         },
         position: [-MAX_POSITION_ABS; 3],
         yaw_radians: -MAX_YAW_ABS_RADIANS,
+        up: None,
         motion: Some(MotionState {
             index: u16::MAX,
             frame: MAX_MOTION_FRAME,
@@ -253,4 +255,30 @@ fn a_snapshot_round_carries_both_numbers_through_a_round_trip() {
     let message = Message::EnemySnapshot(part);
     let bytes = encode(&message).expect("valid message encodes");
     assert_eq!(decode(&bytes), Ok(message));
+}
+
+#[test]
+fn an_enemy_round_trips_with_and_without_an_up_axis() {
+    for up in [None, Some([1.0, 0.0, 0.0]), Some([0.0, -1.0, 0.0])] {
+        let message = Message::EnemySpawned(EnemySpawned {
+            phase: 3,
+            enemy: EnemyState { up, ..enemy(7, 2) },
+        });
+        let bytes = encode(&message).expect("encodes");
+        assert_eq!(decode(&bytes).expect("decodes"), message);
+    }
+}
+
+#[test]
+fn an_enemy_with_a_bad_up_axis_is_refused() {
+    for up in [[f32::NAN, 0.0, 0.0], [0.0, 2.0, 0.0]] {
+        let message = Message::EnemySpawned(EnemySpawned {
+            phase: 3,
+            enemy: EnemyState {
+                up: Some(up),
+                ..enemy(7, 2)
+            },
+        });
+        assert!(encode(&message).is_err());
+    }
 }

@@ -83,6 +83,8 @@ mod paused_hits;
 #[cfg(windows)]
 mod pickups;
 #[cfg(windows)]
+mod pings;
+#[cfg(windows)]
 mod player_body;
 #[cfg(windows)]
 mod player_names;

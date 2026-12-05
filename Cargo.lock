@@ -217,6 +217,7 @@ dependencies = [
  "kindred_hook",
  "kindred_wire",
  "serde",
+ "toml",
 ]
 
 [[package]]
@@ -230,6 +231,7 @@ dependencies = [
  "kindred_net",
  "kindred_ui_style",
  "kindred_wire",
+ "nt_launcher_core",
  "nt_theme",
  "serde",
  "toml",
@@ -2432,12 +2434,12 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 [[package]]
 name = "kindred_build"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 
 [[package]]
 name = "kindred_hook"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "hudhook",
  "imgui",
@@ -2452,7 +2454,7 @@ dependencies = [
 [[package]]
 name = "kindred_launcher"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "chrono",
  "dirs",
@@ -2470,13 +2472,14 @@ dependencies = [
 [[package]]
 name = "kindred_launcher_core"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "dirs",
  "ed25519-dalek",
  "flate2",
  "kindred_hook",
  "kindred_wire",
+ "rustix 1.1.6",
  "self-replace",
  "serde",
  "serde_json",
@@ -2489,7 +2492,7 @@ dependencies = [
 [[package]]
 name = "kindred_net"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "data-encoding",
  "futures-lite",
@@ -2503,16 +2506,31 @@ dependencies = [
 [[package]]
 name = "kindred_panel_wire"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "postcard",
  "serde",
 ]
 
 [[package]]
+name = "kindred_release"
+version = "0.1.0"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "kindred_launcher_core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "kindred_ui_style"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "epaint_default_fonts",
 ]
@@ -2520,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "kindred_wire"
 version = "0.1.0"
-source = "git+https://github.com/Jooty/kindred.git?rev=4af23981d2e4f824d4264bef8946bfdab093bb04#4af23981d2e4f824d4264bef8946bfdab093bb04"
+source = "git+https://github.com/Jooty/kindred.git?rev=1aacefa29c4c4620c609b239ea43ec5a8c8e2e36#1aacefa29c4c4620c609b239ea43ec5a8c8e2e36"
 dependencies = [
  "postcard",
  "serde",
@@ -3145,6 +3163,7 @@ dependencies = [
 name = "nt_launcher"
 version = "0.1.0"
 dependencies = [
+ "automata_game",
  "chrono",
  "dirs",
  "ed25519-dalek",
@@ -3169,6 +3188,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4174,6 +4194,7 @@ dependencies = [
  "kindred_ui_style",
  "kindred_wire",
  "minhook",
+ "nt_launcher_core",
  "nt_theme",
  "replicant_game",
  "replicant_proto",
@@ -6500,6 +6521,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7d8a75eaf6557bb84a65ace8609883db44a29951042ada9b393151532e41fcb"
 dependencies = [
  "xml-rs",
+]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "kindred_release",
 ]
 
 [[package]]

@@ -12,10 +12,6 @@ pub const POLL_MOUSE_FUNCTION: GameAddress = GameAddress::new(0x27_8FB0, 0x27_37
 
 pub const CURSOR_RECENTRE_FUNCTION: GameAddress = GameAddress::new(0x27_84F0, 0x27_2CD0);
 
-pub const INPUT_UPDATE_TAIL_FUNCTION: GameAddress = GameAddress::new(0x27_8220, 0x27_2A00);
-
-pub const PAD_SNAPSHOT_THE_GAME_READS: GameAddress = GameAddress::new(0x13F_CF80, 0x13F_0E00);
-
 pub const PAD_INPUT_SOURCE: GameAddress = GameAddress::new(0x177_FD80, 0x177_3BA0);
 
 pub const KEYBOARD_INPUT_SOURCE: GameAddress = GameAddress::new(0x177_FFB0, 0x177_3DD0);
@@ -30,9 +26,13 @@ pub const SCENE_STATE_VALUE: GameAddress = GameAddress::new(0x102_A368, 0x101_E1
 
 pub const GAME_PAUSE_VALUE: GameAddress = GameAddress::new(0x11E_AC2C, 0x11E_0D5C);
 
+pub const GAME_PAUSE_STEP_VALUE: GameAddress = GameAddress::new(0x11E_AC48, 0x124_1E80);
+
 pub const CURRENT_PHASE_ID_VALUE: GameAddress = GameAddress::new(0xF6_4AA0, 0xF5_8A90);
 
 pub const CURRENT_SUB_PHASE_NAME_VALUE: GameAddress = GameAddress::new(0xF6_4AA8, 0xF5_8A98);
+
+pub const PHASE_STEP_VALUE: GameAddress = GameAddress::new(0x149_5638, 0x148_94B8);
 
 pub const PENDING_PHASE_ID_VALUE: GameAddress = GameAddress::new(0xF6_4B18, 0xF5_8B08);
 
@@ -141,6 +141,8 @@ pub const ACTION_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x42_C530, 0x43
 
 pub const BODY_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x42_A190, 0x43_CAD0);
 
+pub const CONTROLLER_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x50_0FE0, 0x4F_AAC0);
+
 pub const BODY_UPDATE_INPUT_MODE_COPY: GameAddress = GameAddress::new(0x42_A1C5, 0x43_CB05);
 
 pub const KEYBOARD_AND_MOUSE_INPUT_MODE_VALUE: GameAddress =
@@ -217,6 +219,8 @@ pub const SCENE_STATE_CLEAR_FLAG_FUNCTION: GameAddress = GameAddress::new(0x34_F
 
 pub const POD_SHOT_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x48_A9D0, 0x48_4A60);
 
+pub const POD_PROGRAM_STEP_FUNCTION: GameAddress = GameAddress::new(0x52_8C70, 0x52_2620);
+
 pub const CAMERA_SCREEN_POINT_TO_WORLD_FUNCTION: GameAddress =
     GameAddress::new(0x18_4240, 0x18_3A80);
 
@@ -238,6 +242,10 @@ pub const UI_TEXT_LOOKUP_FUNCTION: GameAddress = GameAddress::new(0x9B_D770, 0x9
 pub const ENTITY_LAYOUTS_LIST_HEAD_VALUE: GameAddress = GameAddress::new(0xFC_9880, 0xFB_D848);
 
 pub const ENEMY_DAMAGE_FUNCTION: GameAddress = GameAddress::new(0x66_D2F0, 0x66_5F60);
+
+pub const FIRE_VOLLEY_FUNCTION: GameAddress = GameAddress::new(0x61_AC10, 0x61_3B70);
+
+pub const BULLET_SHOT_SETUP_FUNCTION: GameAddress = GameAddress::new(0x60_F310, 0x60_82D0);
 
 pub const ENEMY_FLAT_DAMAGE_FUNCTION: GameAddress = GameAddress::new(0x66_D760, 0x66_63D0);
 
@@ -374,9 +382,106 @@ pub const FIND_STORY_ACTION_BY_ID_FUNCTION: GameAddress = GameAddress::new(0x3D_
 
 pub const STORY_HOST_OBJECT: GameAddress = GameAddress::new(0xFC_A888, 0xFB_E748);
 
+pub const ACTION_STATE_POST_FUNCTION: GameAddress = GameAddress::new(0x34_CAB0, 0x34_6E90);
+
+pub const ACTION_STATE_MAP_OBJECT: GameAddress = GameAddress::new(0xFC_A918, 0xFB_E7D8);
+
 pub const EVENT_SET_PAUSED_FUNCTION: GameAddress = GameAddress::new(0x15_B030, 0x15_ADF0);
 pub const EVENT_CURRENT_FRAME_FUNCTION: GameAddress = GameAddress::new(0x15_ADA0, 0x15_AB60);
 
 pub const EVENT_LAST_FRAME_FUNCTION: GameAddress = GameAddress::new(0x15_AE30, 0x15_ABF0);
 
 pub const EVENT_IS_PAUSED_FUNCTION: GameAddress = GameAddress::new(0x15_B150, 0x15_AF10);
+
+pub const APPLY_STICK_TO_ANGLES_FUNCTION: GameAddress = GameAddress::new(0x72_9960, 0x72_1B90);
+
+pub const GET_CAMERA_STICK_FUNCTION: GameAddress = GameAddress::new(0x4F_DCC0, 0x4F_77A0);
+
+pub const CONTROLLER_INPUT_BLOCKED_FUNCTION: GameAddress = GameAddress::new(0x49_F120, 0x49_85A0);
+
+pub const ADD_FRAME_TIME_TO_HINT_RECORD_FUNCTION: GameAddress =
+    GameAddress::new(0x8E_7F50, 0x8D_F750);
+
+pub const CAMERA_EASE_WINDOW_OPEN_FUNCTION: GameAddress = GameAddress::new(0x72_60F0, 0x71_E380);
+
+pub const CAMERA_TARGET_AS_INPUT_BODY_FUNCTION: GameAddress =
+    GameAddress::new(0x49_14C0, 0x48_B550);
+
+pub const BODY_OR_INPUT_BITS_FUNCTION: GameAddress = GameAddress::new(0x4A_32F0, 0x49_D350);
+
+pub const SENSITIVITY_X_VALUE: GameAddress = GameAddress::new(0x149_5A68, 0x148_98E8);
+
+pub const SENSITIVITY_Y_VALUE: GameAddress = GameAddress::new(0x149_5A64, 0x148_98E4);
+
+pub const CAMERA_OPTION_FLAGS_WORD_VALUE: GameAddress = GameAddress::new(0x102_9B30, 0x101_D9B0);
+
+pub const SET_OUTFIT_VARIANT_FUNCTION: GameAddress = GameAddress::new(0x47_5FB0, 0x47_0140);
+
+pub const SET_ACCESSORY_CODE_FUNCTION: GameAddress = GameAddress::new(0x4E_CB60, 0x4E_6980);
+
+pub const SPAWN_ACCESSORY_ENTITY_FUNCTION: GameAddress = GameAddress::new(0x48_2460, 0x47_C590);
+
+pub const REFRESH_LOOK_PARTS_FUNCTION: GameAddress = GameAddress::new(0x51_BA40, 0x51_5420);
+
+pub const SPAWN_PODS_FUNCTION: GameAddress = GameAddress::new(0x48_4550, 0x47_E650);
+
+pub const SET_CLOTH_STATE_FUNCTION: GameAddress = GameAddress::new(0x4F_5690, 0x4E_F230);
+
+pub const LOOK_SANITIZE_FUNCTION: GameAddress = GameAddress::new(0x9C_A5A0, 0x9C_1CD0);
+
+pub const LOOK_CLEAR_OTHER_SLOTS_FUNCTION: GameAddress = GameAddress::new(0x82_3990, 0x81_B360);
+
+pub const LOOK_CLOTH_STATE_VALUE: GameAddress = GameAddress::new(0x149_46A0, 0x148_8520);
+
+pub const LOOK_ACCESSORY_CODE_VALUE: GameAddress = GameAddress::new(0x149_46B8, 0x148_8538);
+
+pub const LOOK_OUTFIT_VARIANT_VALUE: GameAddress = GameAddress::new(0x149_46C4, 0x148_8544);
+
+pub const LOOK_HAIR_INDEX_VALUE: GameAddress = GameAddress::new(0x149_4940, 0x148_87C0);
+
+pub const LOOK_GUN_SKIN_VALUE: GameAddress = GameAddress::new(0x149_4943, 0x148_87C3);
+
+pub const LOOK_POD_SKIN_VALUE: GameAddress = GameAddress::new(0x149_48B4, 0x148_8734);
+
+pub const PHASE_EVENT_ACTION_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x3A_3C10, 0x39_DDE0);
+
+pub const UI_REGISTRY_HEADER_VALUE: GameAddress = GameAddress::new(0x177_4AF0, 0x176_8910);
+
+pub const UI_REGISTRY_IS_KEPT_FLAG_VALUE: GameAddress = GameAddress::new(0x176_D808, 0x176_1628);
+
+pub const UI_BOSS_GAUGE_PER_ENEMY_VFTABLE: GameAddress = GameAddress::new(0xD0_B988, 0xD0_1970);
+
+pub const UI_BOSS_GAUGE_HUD_VFTABLE: GameAddress = GameAddress::new(0xD0_B3F8, 0xD0_13E0);
+
+pub const EFFECT_START_BY_IDS_FUNCTION: GameAddress = GameAddress::new(0x17_EBD0, 0x17_E3C0);
+
+pub const RADIAL_BLUR_BUFFER_FACTORY_FUNCTION: GameAddress = GameAddress::new(0x23_2690, 0x22_BAD0);
+
+pub const DIRECTIONAL_BLUR_BUFFER_FACTORY_FUNCTION: GameAddress =
+    GameAddress::new(0x23_26F0, 0x22_BB30);
+
+pub const KILL_AREA_AT_POSITION_FUNCTION: GameAddress = GameAddress::new(0x38_9B70, 0x38_3D00);
+
+pub const SCROLL_MOVE_MANAGER_UPDATE_FUNCTION: GameAddress = GameAddress::new(0x83_BF80, 0x83_38D0);
+
+pub const SCROLL_MOVE_MANAGER_VFTABLE: GameAddress = GameAddress::new(0xCE_5638, 0xCD_B620);
+
+pub const TALK_POST_FUNCTION: GameAddress = GameAddress::new(0x42_0210, 0x43_29E0);
+
+pub const UI_CONFIRM_TRIGGER_FUNCTION: GameAddress = GameAddress::new(0x9B_AF80, 0x9B_26D0);
+
+pub const UI_INPUT_OBJECT: GameAddress = GameAddress::new(0xF7_2990, 0xF6_6980);
+
+pub const HAP_GOAL_LOCATION_ACTION_VFTABLE: GameAddress = GameAddress::new(0xC4_CE60, 0xC4_2E20);
+
+pub const ACTION_STEP_FUNCTION: GameAddress = GameAddress::new(0x3E_E460, 0x3E_87A0);
+
+pub const SOUND_POST_BY_NAME_FUNCTION: GameAddress = GameAddress::new(0x13_8890, 0x13_8790);
+
+pub const BGM_POST_FUNCTION: GameAddress = GameAddress::new(0x86_6570, 0x85_DE10);
+
+pub const TIME_SYSTEM_POINTER_MAIN_ONLY: GameAddress = GameAddress::new(0x176_E220, 0);
+
+pub const TIME_SYSTEM_GROUP_3_SCALE_OFFSET: u64 = 0xA4;
+
+pub const TIME_SYSTEM_OTHER_SCALE_OFFSET: u64 = 0xB0;

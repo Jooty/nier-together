@@ -14,8 +14,9 @@ use crate::app::parts::{
     copy_line_inked, line_button, text_control, update_line, update_line_width,
 };
 use crate::app::style::{body_font, small_font};
-use crate::app::{JoinDialog, NetForms, NierLauncher, Tab, UpdateState, game_look};
-use crate::home::{BannerArtState, CardTone, CardView, GameCard, card_view};
+use crate::app::{JoinDialog, LobbyFailure, NetForms, NierLauncher, Tab, UpdateState, game_look};
+use crate::home::{BannerArtState, CardNotes, CardTone, CardView, GameCard, card_notes, card_view};
+use crate::nier_app::NIER_APP;
 use kindred_launcher::pages::game_title_job;
 use kindred_launcher::theme::theme;
 
@@ -42,13 +43,16 @@ const ACTION_GAP_PX: f32 = 22.0;
 const QUIET_CONTROL_GAP_PX: f32 = 26.0;
 const LINE_ACTION_SIDE_PADDING_PX: f32 = 20.0;
 const FAILURE_LINE_GAP_PX: f32 = 3.0;
+const NOTE_AFTER_FAILURE_OFFSET_PX: f32 = 20.0;
 const EMPTY_FACT: &str = "\u{2014}";
 const ELLIPSIS: char = '\u{2026}';
 const ROW_ART_LOADED_SALT: &str = "row-art-loaded";
 const ROW_ART_HOVER_SALT: &str = "row-art-hover";
 const SWITCH_BLOCKED_NOTE: &str = "Finish the current game first.";
 const SET_FOLDER_LABEL: &str = "Set the folder";
-const HOST_LABEL: &str = "Host";
+const PLAY_LABEL: &str = "Play";
+const PLAY_WITHOUT_COOP_LABEL: &str = "Play without co-op";
+const PLAY_WITHOUT_COOP_SIZE_PX: (f32, f32) = (330.0, 48.0);
 const JOIN_LABEL: &str = "Join";
 const BACK_TO_LOBBY_LABEL: &str = "Lobby";
 const SETTINGS_LABEL: &str = "Settings";
@@ -66,6 +70,7 @@ pub(super) fn draw_game_row(
 ) {
     let server_build = launcher.server_build_for(card.profile.game_id);
     let view = card_view(card, server_build.as_deref());
+    let notes = card_notes(card, server_build.as_deref(), NIER_APP.display_name);
     let current = card.profile.game_id == launcher.profile.game_id;
     let found = !view.greyed_out;
     if found {
@@ -87,12 +92,11 @@ pub(super) fn draw_game_row(
             launcher.install_mod_from_home(card.profile, ui.ctx());
         }
     }
-    if found
-        && let Some(failure) = forms
-            .lobby_failure
-            .as_ref()
-            .filter(|failure| failure.game_id == card.profile.game_id)
-    {
+    let failure = forms
+        .lobby_failure
+        .as_ref()
+        .filter(|failure| found && failure.game_id == card.profile.game_id);
+    if let Some(failure) = failure {
         let line = ui
             .painter()
             .layout_no_wrap(failure.reason.clone(), body_font(), not_ready());
@@ -101,6 +105,9 @@ pub(super) fn draw_game_row(
             line,
             not_ready(),
         );
+    }
+    if found {
+        draw_mod_notes(ui, text, facts_bottom, &notes, failure.is_some());
     }
     let actions = Rect::from_min_size(
         pos2(
@@ -115,9 +122,31 @@ pub(super) fn draw_game_row(
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing = vec2(ACTION_GAP_PX, 0.0);
-            draw_actions(ui, launcher, forms, card, &view, current, blocked);
+            draw_actions(ui, launcher, forms, card, &view, &notes, current, blocked);
         },
     );
+}
+
+fn draw_mod_notes(ui: &Ui, text: Rect, facts_bottom: f32, notes: &CardNotes, failure_shown: bool) {
+    let mut top = facts_bottom + FAILURE_LINE_GAP_PX;
+    if failure_shown {
+        top += NOTE_AFTER_FAILURE_OFFSET_PX;
+    }
+    let lines = [
+        &notes.exe_guard_note,
+        &notes.foreign_loader_note,
+        &notes.other_mod_files_note,
+    ];
+    let ink = not_ready();
+    for note in lines {
+        let Some(note) = note else { continue };
+        let galley = ui
+            .painter()
+            .layout(note.clone(), small_font(), ink, text.width());
+        let height = galley.size().y;
+        ui.painter().galley(pos2(text.left(), top), galley, ink);
+        top += height + FAILURE_LINE_GAP_PX;
+    }
 }
 
 fn paint_art(ui: &Ui, rect: Rect, launcher: &mut NierLauncher, card: &GameCard, found: bool) {
@@ -378,6 +407,7 @@ fn draw_actions(
     forms: &mut NetForms,
     card: &GameCard,
     view: &CardView,
+    notes: &CardNotes,
     current: bool,
     blocked: bool,
 ) {
@@ -400,7 +430,7 @@ fn draw_actions(
             forms.tab = lobby_tab(launcher.session.lobby_mode);
         }
     } else {
-        draw_entry_commands(ui, launcher, forms, card, blocked);
+        draw_entry_commands(ui, launcher, forms, card, notes.play_without_coop, blocked);
     }
     if view.play_enabled
         && let Some(label) = view.mod_action
@@ -430,13 +460,35 @@ fn draw_entry_commands(
     launcher: &mut NierLauncher,
     forms: &mut NetForms,
     card: &GameCard,
+    play_without_coop: bool,
     blocked: bool,
 ) {
     let available =
         !blocked && !session_open(forms) && !forms.hosting_pending() && !forms.joining_pending();
+    if play_without_coop {
+        let mut play = command_button(
+            ui,
+            PLAY_WITHOUT_COOP_LABEL,
+            PLAY_WITHOUT_COOP_SIZE_PX,
+            true,
+            available,
+        );
+        if blocked {
+            play = play.on_hover_text(SWITCH_BLOCKED_NOTE);
+        }
+        if play.clicked()
+            && let Err(reason) = launcher.play_without_coop(card.profile)
+        {
+            forms.lobby_failure = Some(LobbyFailure {
+                game_id: card.profile.game_id,
+                reason,
+            });
+        }
+        return;
+    }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = COMMAND_GAP_PX;
-        let mut host = command_button(ui, HOST_LABEL, COMMAND_SIZE_PX, true, available);
+        let mut host = command_button(ui, PLAY_LABEL, COMMAND_SIZE_PX, true, available);
         let mut join = command_button(ui, JOIN_LABEL, COMMAND_SIZE_PX, false, available);
         if blocked {
             host = host.on_hover_text(SWITCH_BLOCKED_NOTE);

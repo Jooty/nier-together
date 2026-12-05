@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::app::FailureLog;
+use kindred_launcher_core::plain_error::plain_error;
 use nt_launcher_core::{
     LauncherEvent, LauncherNet, NetState, seat_error_words, seat_refusal_words,
 };
@@ -19,7 +21,9 @@ pub struct GuestSeatRound {
     backups: PathBuf,
     card: Option<CampaignCard>,
     prepared: Option<PreparedSession>,
+    seat_written_this_session: bool,
     pub log: Vec<String>,
+    pub failures: FailureLog,
 }
 
 impl GuestSeatRound {
@@ -34,7 +38,9 @@ impl GuestSeatRound {
             backups,
             card: None,
             prepared: None,
+            seat_written_this_session: false,
             log: Vec::new(),
+            failures: FailureLog::default(),
         }
     }
 
@@ -57,6 +63,10 @@ impl GuestSeatRound {
         let prepared = self.prepared.as_ref()?;
         let card = self.card.as_ref()?;
         (prepared.sync.campaign_id() == card.campaign_id).then_some(prepared.file_name.as_str())
+    }
+
+    pub fn seat_written_this_session(&self) -> bool {
+        self.seat_written_this_session && self.session_file_name().is_some()
     }
 
     pub fn prepared(&self) -> Option<&PreparedSession> {
@@ -138,12 +148,16 @@ impl GuestSeatRound {
                     ));
                 }
                 self.prepared = Some(prepared);
+                self.seat_written_this_session = true;
                 self.send_pending(net);
             }
-            Err(reason) => self.log.push(format!(
-                "campaign {}: the session file was not written: {reason}",
-                shown_campaign_id(&card.campaign_id)
-            )),
+            Err(reason) => {
+                self.log.push(format!(
+                    "campaign {}: the session file was not written.",
+                    shown_campaign_id(&card.campaign_id)
+                ));
+                self.failures.record(&mut self.log, reason);
+            }
         }
     }
 
@@ -154,9 +168,10 @@ impl GuestSeatRound {
         let file = match read_session_file(&prepared.path) {
             Ok(file) => file,
             Err(error) => {
-                self.log.push(format!(
-                    "could not read the session file after a save: {error}"
-                ));
+                self.failures.record(
+                    &mut self.log,
+                    plain_error("read the session file after a save", &error),
+                );
                 return;
             }
         };
@@ -179,9 +194,10 @@ impl GuestSeatRound {
         };
         let id = prepared.sync.campaign_id().to_owned();
         if let Err(error) = keep_unsent(&self.backups, &id, &seat) {
-            self.log.push(format!(
-                "could not keep a copy of the save before sending it: {error}"
-            ));
+            self.failures.record(
+                &mut self.log,
+                plain_error("keep a copy of the save before sending it", &error),
+            );
         }
         if !matches!(net.status().state, NetState::Connected { .. }) {
             self.log.push(format!(
@@ -213,17 +229,27 @@ impl GuestSeatRound {
             return;
         };
         let id = prepared.sync.campaign_id().to_owned();
-        self.log.push(match promote_delivered(&self.backups, &id, &seat) {
-            Ok(()) => format!("campaign {}: the host has your save", shown_campaign_id(&id)),
-            Err(error) => format!(
-                "campaign {}: the host has your save, but the hidden copy could not be updated: {error}",
+        match promote_delivered(&self.backups, &id, &seat) {
+            Ok(()) => self.log.push(format!(
+                "campaign {}: the host has your save",
                 shown_campaign_id(&id)
-            ),
-        });
+            )),
+            Err(error) => {
+                self.log.push(format!(
+                    "campaign {}: the host has your save, but its hidden copy was not updated.",
+                    shown_campaign_id(&id)
+                ));
+                self.failures.record(
+                    &mut self.log,
+                    plain_error("update the hidden copy of your save", &error),
+                );
+            }
+        }
     }
 
     fn link_lost(&mut self) {
         self.card = None;
+        self.seat_written_this_session = false;
         if let Some(prepared) = self.prepared.as_mut() {
             prepared.sync.link_lost();
         }

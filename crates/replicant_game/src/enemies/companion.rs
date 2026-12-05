@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use replicant_proto::{COMPANION_ENEMY_GROUP, COMPANION_SLOT_COUNT, EnemyId};
 
-use crate::enemies::EnemySighting;
+use crate::enemies::{EnemySighting, tilted_up};
 use crate::memory::GameMemory;
 use crate::npcs::read_enemy_body_layer;
 use crate::offsets::{
@@ -196,6 +196,7 @@ fn read_companion<M: GameMemory>(
             class_id: memory.read_i32(actor + ACTOR_CLASS_ID_OFFSET).unwrap_or(-1),
             position: [pose.position.x, pose.position.y, pose.position.z],
             yaw_radians: pose.yaw,
+            up: tilted_up(&block),
             motion: read_enemy_body_layer(memory, actor)
                 .ok()
                 .flatten()

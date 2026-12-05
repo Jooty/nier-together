@@ -16,6 +16,7 @@ use kindred_hook::diagnostics::log_line;
 
 use crate::game_calls::GameCalls;
 use crate::game_hooks::partner_walk_guards::guarded_slot_body;
+use crate::game_hooks::pod_skill_watch::install_pod_skill_watch;
 
 const SCREEN_DEPTH_INDEX_IN_A_SCREEN_POINT: usize = 2;
 const W_OF_A_WORLD_POINT: f32 = 1.0;
@@ -46,6 +47,7 @@ enum PodShotOf {
 /// Makes the partner body's pod shot aim along the other player's ray and records the hero's own
 /// ray for sending; false, with the pod shot left as the game runs it, when a function start differs.
 pub fn install_pod_aim(calls: GameCalls) -> bool {
+    install_pod_skill_watch(calls);
     let starts_match = start_is_the_noted_one(
         &calls,
         CAMERA_SCREEN_POINT_TO_WORLD_FUNCTION,

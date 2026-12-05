@@ -1,6 +1,6 @@
 use kindred_ui_style::{
     BarTitleFont, BarTitleStyle, ConsoleStrings, ControlStyle, DisabledLook, GameLook, GameMark,
-    LabelCase, LabelMark, Palette, SerifFace, ShadowStyle, Theme, TitleFace, TitleRule,
+    LabelCase, LabelMark, LobbyStyle, Palette, SerifFace, ShadowStyle, Theme, TitleFace, TitleRule,
 };
 
 const GARAMOND_FONT_FAMILY_NAME: &str = "EB Garamond";
@@ -12,11 +12,13 @@ const NIER_GAME_LOOKS: [GameLook; 2] = [
         game_id: "replicant",
         mark: GameMark::Circle,
         title_face: TitleFace::Serif,
+        title_words: None,
     },
     GameLook {
         game_id: "automata",
         mark: GameMark::Diamond,
         title_face: TitleFace::SpacedCapitals,
+        title_words: None,
     },
 ];
 
@@ -68,6 +70,8 @@ const NIER_CONTROL_STYLE: ControlStyle = ControlStyle {
 pub static NIER_THEME: Theme = Theme {
     palette: NIER_PALETTE,
     display_face: None,
+    text_face: None,
+    text_strong_face: None,
     title_extra_letter_spacing_px: 0.0,
     serif_face: SerifFace {
         family_name: GARAMOND_FONT_FAMILY_NAME,
@@ -81,4 +85,5 @@ pub static NIER_THEME: Theme = Theme {
         lobby_label: "LOBBY",
         lobby_word: "READY",
     },
+    lobby_style: LobbyStyle::PLAIN,
 };

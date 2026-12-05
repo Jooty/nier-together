@@ -31,6 +31,7 @@ windows-sys = { workspace = true }
 
 [dev-dependencies]
 kindred_wire = { workspace = true }
+nt_launcher_core = { workspace = true }
 
 [features]
 probes = ["replicant_game/probes"]

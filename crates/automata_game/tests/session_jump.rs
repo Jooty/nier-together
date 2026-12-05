@@ -1,10 +1,17 @@
 use automata_game::character::Character;
+use automata_game::event_follow::{
+    EVENT_SLOT_LOADED_STATE, EVENT_SLOT_PLAYING_STATE, EVENT_SLOT_USED_BIT, EventId, EventSlot,
+};
 use automata_game::session_jump::{
     SessionJumpAction, SessionJumpCharacters, SessionJumpMachine, SessionJumpOrder,
-    SessionJumpOrigin, SessionJumpReadings, SessionJumpRefusal, decide_session_jump,
-    landing_company_line, record_of_start_index,
+    SessionJumpOrigin, SessionJumpReadings, SessionJumpRefusal, SubPhaseAction,
+    decide_session_jump, landing_company_line, record_of_start_index,
 };
 use automata_game::start::{ArrivalReadings, ChapterRecord, PlayReadings, StartCall};
+use automata_game::story_follow::{
+    NO_REQUESTED_PHASE_ID, PHASE_SYSTEM_IDLE_STATE, RequestReadiness, StoryRequest,
+};
+use automata_game::story_jump::{Landing, StoryJump, SubPhaseTarget, story_jump_by_id};
 use automata_game::travel::JumpRole;
 
 fn record(chapter: u8, group: u8, phase_id: i16, name: &str) -> ChapterRecord {
@@ -65,7 +72,7 @@ fn arrival(scene_state: i32, phase_id: i32, held_by: Option<&str>) -> ArrivalRea
 fn begun_machine() -> SessionJumpMachine {
     let mut machine = SessionJumpMachine::default();
     let chosen = record_of_start_index(&table(), 0).expect("index 0 exists");
-    machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer);
+    machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer, None);
     machine
 }
 
@@ -299,7 +306,12 @@ fn a_second_jump_runs_after_the_first_landed_and_is_numbered() {
     machine.step(30, Some(&arrival(3, 0x200, Some("not in play"))));
     assert!(machine.step(40, Some(&arrival(1, 0x200, None))).landed);
     let chosen = record_of_start_index(&table(), 1).unwrap();
-    let logs = machine.begin(&chosen, characters(), SessionJumpOrigin::TheHostsOrder);
+    let logs = machine.begin(
+        &chosen,
+        characters(),
+        SessionJumpOrigin::TheHostsOrder,
+        None,
+    );
     assert_eq!(machine.number(), 2);
     assert!(logs[0].contains("#2"));
     assert!(logs[0].contains("the host's order"));
@@ -309,7 +321,7 @@ fn a_second_jump_runs_after_the_first_landed_and_is_numbered() {
 fn a_jump_cannot_begin_while_another_is_under_way() {
     let mut machine = begun_machine();
     let chosen = record_of_start_index(&table(), 1).unwrap();
-    let logs = machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer);
+    let logs = machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer, None);
     assert!(logs[0].contains("still under way"));
     assert_eq!(machine.number(), 1);
 }
@@ -326,7 +338,7 @@ fn a_failed_call_abandons_the_jump_with_its_reason() {
 fn the_begin_line_says_no_restore_point_is_made() {
     let mut machine = SessionJumpMachine::default();
     let chosen = record_of_start_index(&table(), 0).unwrap();
-    let logs = machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer);
+    let logs = machine.begin(&chosen, characters(), SessionJumpOrigin::ThisPlayer, None);
     assert!(logs[0].contains("session jump #1"));
     assert!(logs[0].contains("no restore point"));
 }
@@ -348,4 +360,185 @@ fn the_landing_line_says_why_no_partner_body_is_made_when_the_partner_watches() 
     let present = landing_company_line(3, true, true, true);
     assert!(present.ends_with("present"), "{present}");
     assert!(landing_company_line(4, false, false, false).contains("not linked"));
+}
+
+fn readiness(idle: bool, current: &str) -> RequestReadiness {
+    RequestReadiness {
+        scene_state: 1,
+        phase_system_state: if idle { PHASE_SYSTEM_IDLE_STATE } else { 5 },
+        requested_phase_id: NO_REQUESTED_PHASE_ID,
+        pending_phase_id: 0x100,
+        current_phase_id: 0x100,
+        pending_name: Some(current.to_owned()),
+        current_name: Some(current.to_owned()),
+    }
+}
+
+fn opening_slot(id: EventId, playing: bool) -> EventSlot {
+    EventSlot {
+        flags: EVENT_SLOT_USED_BIT,
+        id,
+        state: if playing {
+            EVENT_SLOT_PLAYING_STATE
+        } else {
+            EVENT_SLOT_LOADED_STATE
+        },
+    }
+}
+
+fn saw_stop() -> StoryJump {
+    *story_jump_by_id(60).unwrap()
+}
+
+fn saw_target() -> SubPhaseTarget {
+    match saw_stop().landing {
+        Landing::SubPhaseAfterRecord { sub_phase, .. } => sub_phase,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn landed_machine(origin: SessionJumpOrigin, stop: Option<StoryJump>) -> SessionJumpMachine {
+    let mut machine = SessionJumpMachine::default();
+    let chosen = record_of_start_index(&table(), 0).unwrap();
+    machine.begin(&chosen, characters(), origin, stop);
+    machine.step(0, None);
+    machine.step(10, None);
+    machine.phase_start_returned(20, true);
+    machine.step(25, Some(&arrival(3, 0x200, Some("not in play"))));
+    assert!(machine.step(30, Some(&arrival(1, 0x200, None))).landed);
+    machine
+}
+
+fn machine_at_the_boss() -> SessionJumpMachine {
+    let mut machine = landed_machine(SessionJumpOrigin::ThisPlayer, Some(saw_stop()));
+    let name = saw_target().name;
+    machine.step_sub_phase(40, &readiness(true, "00_55_EV"), None);
+    machine.step_sub_phase(50, &readiness(true, name), None);
+    machine
+}
+
+#[test]
+fn the_host_asks_for_the_sub_phase_once_after_landing_and_only_when_the_game_can_take_it() {
+    let mut machine = landed_machine(SessionJumpOrigin::ThisPlayer, Some(saw_stop()));
+    assert!(machine.is_active());
+    assert!(machine.wants_sub_phase_readings());
+    let busy = machine.step_sub_phase(40, &readiness(false, "00_55_EV"), None);
+    assert_eq!(busy.action, SubPhaseAction::Nothing);
+    let asked = machine.step_sub_phase(50, &readiness(true, "00_55_EV"), None);
+    assert_eq!(
+        asked.action,
+        SubPhaseAction::Request(StoryRequest::SubPhase {
+            id: 0x100,
+            name: saw_target().name.to_owned()
+        })
+    );
+    let again = machine.step_sub_phase(60, &readiness(true, "00_55_EV"), None);
+    assert_eq!(again.action, SubPhaseAction::Nothing);
+}
+
+#[test]
+fn the_guest_lands_the_record_and_never_asks_for_the_sub_phase() {
+    let machine = landed_machine(SessionJumpOrigin::TheHostsOrder, Some(saw_stop()));
+    assert!(!machine.is_active());
+    assert!(!machine.wants_sub_phase_readings());
+}
+
+#[test]
+fn a_jump_without_a_sub_phase_is_idle_at_landing() {
+    let machine = landed_machine(SessionJumpOrigin::ThisPlayer, None);
+    assert!(!machine.is_active());
+}
+
+#[test]
+fn the_begin_line_names_the_stop_or_says_the_guest_follows_the_host() {
+    let mut machine = SessionJumpMachine::default();
+    let chosen = record_of_start_index(&table(), 0).unwrap();
+    let host = machine.begin(
+        &chosen,
+        characters(),
+        SessionJumpOrigin::ThisPlayer,
+        Some(saw_stop()),
+    );
+    assert!(
+        host[0].contains("stop 60 Factory, first saw"),
+        "{}",
+        host[0]
+    );
+    let mut guest_machine = SessionJumpMachine::default();
+    let guest = guest_machine.begin(
+        &chosen,
+        characters(),
+        SessionJumpOrigin::TheHostsOrder,
+        None,
+    );
+    assert!(
+        guest[0].contains("following the host's jump"),
+        "{}",
+        guest[0]
+    );
+}
+
+#[test]
+fn the_boss_start_plays_its_opening_event_only_when_the_story_script_did_not() {
+    let event = saw_target().opening_event.unwrap();
+    let not_playing = [opening_slot(event, false)];
+    let mut machine = machine_at_the_boss();
+    let early = machine.step_sub_phase(
+        2_000,
+        &readiness(true, saw_target().name),
+        Some(&not_playing),
+    );
+    assert_eq!(early.action, SubPhaseAction::Nothing);
+    let late = machine.step_sub_phase(
+        3_050,
+        &readiness(true, saw_target().name),
+        Some(&not_playing),
+    );
+    assert_eq!(late.action, SubPhaseAction::PlayEvent(event));
+    assert!(!machine.is_active());
+    let after = machine.step_sub_phase(
+        3_100,
+        &readiness(true, saw_target().name),
+        Some(&not_playing),
+    );
+    assert_eq!(after.action, SubPhaseAction::Nothing);
+
+    let playing_with_other_sub = [opening_slot(EventId { sub: 7, ..event }, true)];
+    let mut machine = machine_at_the_boss();
+    let played = machine.step_sub_phase(
+        3_100,
+        &readiness(true, saw_target().name),
+        Some(&playing_with_other_sub),
+    );
+    assert_eq!(played.action, SubPhaseAction::Nothing);
+    assert!(!machine.is_active());
+}
+
+#[test]
+fn a_failed_slot_read_never_starts_the_opening_event() {
+    let mut machine = machine_at_the_boss();
+    let step = machine.step_sub_phase(9_000, &readiness(true, saw_target().name), None);
+    assert_eq!(step.action, SubPhaseAction::Nothing);
+    assert!(machine.is_active());
+}
+
+#[test]
+fn a_sub_phase_the_game_never_asked_for_is_abandoned_after_the_limit_from_the_landing() {
+    let mut machine = landed_machine(SessionJumpOrigin::ThisPlayer, Some(saw_stop()));
+    let step = machine.step_sub_phase(20_031, &readiness(false, "00_55_EV"), None);
+    let line = step.logs.join("\n");
+    assert!(line.contains("abandoned"), "{line}");
+    assert!(line.contains("20000 ms after the landing"), "{line}");
+    assert!(!machine.is_active());
+}
+
+#[test]
+fn a_sub_phase_the_game_never_makes_current_is_abandoned_after_the_limit_from_the_request() {
+    let mut machine = landed_machine(SessionJumpOrigin::ThisPlayer, Some(saw_stop()));
+    machine.step_sub_phase(40, &readiness(true, "00_55_EV"), None);
+    let step = machine.step_sub_phase(20_041, &readiness(true, "00_55_EV"), None);
+    let line = step.logs.join("\n");
+    assert!(line.contains("abandoned"), "{line}");
+    assert!(line.contains("20000 ms after the request"), "{line}");
+    assert!(!machine.is_active());
 }

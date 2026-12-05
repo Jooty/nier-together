@@ -8,8 +8,13 @@ mod fixture;
 mod forms;
 mod game_look;
 mod join_dialog;
+pub(crate) mod join_links;
+mod keyboard_mouse;
+pub(crate) mod late_seat;
+mod launch_host;
 mod lobby_failure;
 mod look;
+mod outfit_memory;
 mod pages;
 pub use kindred_launcher::{motion, palette, parts, style, theme};
 pub(crate) mod nier_launcher_ext;
@@ -28,20 +33,25 @@ pub use fixture::{
 };
 pub use forms::NetForms;
 pub use game_look::game_look;
-pub use join_dialog::JoinDialog;
+pub use join_dialog::{JoinDialog, JoinOffer, JoinOfferInputs};
+pub use join_links::JoinLinksExt;
+pub use keyboard_mouse::KeyboardMouseExt;
 pub use kindred_launcher::launcher::{
-    ActionReport, GAME_POLL_SECONDS, Launcher, LogUploader, OwnGameState, RESTART_TAB_ARGUMENT,
-    RESTART_TAB_LOGS, RESTART_TAB_SETTINGS, RESTART_UPDATED_ARGUMENT, Role, Screen, Session,
-    SettingsSlot, UpdateState, Updater, run_install, run_uninstall,
+    ActionReport, FailureLines, FailureLog, GAME_POLL_SECONDS, Launcher, LogUploader, OwnGameState,
+    RESTART_TAB_ARGUMENT, RESTART_TAB_LOGS, RESTART_TAB_SETTINGS, RESTART_UPDATED_ARGUMENT, Role,
+    Screen, Session, SettingsSlot, UpdateState, Updater, run_install, run_uninstall,
 };
 pub use kindred_launcher::parts::copy_line_id;
 pub use kindred_launcher::style::heading_text;
 pub use kindred_launcher::tasks::Task;
 pub use kindred_ui_style::{GameLook, GameMark, TitleFace};
+pub use late_seat::LateSeatExt;
+pub use launch_host::{LaunchHost, SystemHost};
 pub use lobby_failure::LobbyFailure;
 pub use look::{apply_launcher_look, install_theme, launcher_visuals};
 pub use nier_launcher_ext::NierLauncherExt;
 pub use nier_session::{NierLauncher, NierSession};
+pub use outfit_memory::{APPLIES_NEXT_START_TEXT, OutfitMemoryExt};
 pub use pages::{Tab, draw};
 
 pub const WINDOW_TITLE: &str = "Nier Together";

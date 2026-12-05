@@ -204,6 +204,8 @@ pub fn distinct_sightings(all: &[EnemySighting]) -> (Vec<EnemySighting>, Vec<Ene
     (distinct, doubled)
 }
 
+/// The differences of two copies' lists. An enemy at 0 health that only one copy still lists is
+/// no difference: the copies only take a dead entry away at different times.
 pub fn roster_mismatches(here: &[EnemySighting], there: &[EnemySighting]) -> Vec<RosterMismatch> {
     let theirs: BTreeMap<EnemyId, EnemySighting> = there
         .iter()
@@ -213,6 +215,7 @@ pub fn roster_mismatches(here: &[EnemySighting], there: &[EnemySighting]) -> Vec
     let mut mismatches: Vec<RosterMismatch> = here
         .iter()
         .filter_map(|mine| match theirs.get(&mine.id) {
+            None if mine.is_defeated() => None,
             None => Some(RosterMismatch::OnlyHere(*mine)),
             Some(other) if other.object_id != mine.object_id => Some(RosterMismatch::OtherObject {
                 here: *mine,
@@ -224,7 +227,7 @@ pub fn roster_mismatches(here: &[EnemySighting], there: &[EnemySighting]) -> Vec
     mismatches.extend(
         there
             .iter()
-            .filter(|other| !ours.contains(&other.id))
+            .filter(|other| !ours.contains(&other.id) && !other.is_defeated())
             .map(|other| RosterMismatch::OnlyThere(*other)),
     );
     mismatches

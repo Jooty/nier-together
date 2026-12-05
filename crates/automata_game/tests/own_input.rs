@@ -1,16 +1,19 @@
 use automata_game::address::{
-    BODY_UPDATE_FUNCTION, BODY_UPDATE_INPUT_MODE_COPY, KEYBOARD_AND_MOUSE_INPUT_MODE_VALUE,
+    BODY_UPDATE_FUNCTION, BODY_UPDATE_INPUT_MODE_COPY, CONTROLLER_UPDATE_FUNCTION,
+    KEYBOARD_AND_MOUSE_INPUT_MODE_VALUE,
 };
 use automata_game::exe::ExeVariant;
 use automata_game::partner::{
     BODY_CONTROLLER_OFFSET, BODY_UPDATE_FUNCTION_START, CONTROLLER_KEYBOARD_ENABLE_OFFSET,
-    CONTROLLER_MOUSE_ENABLE_OFFSET, InputModeKept, PAD_INPUT_MODE,
-    body_update_copies_the_input_mode, code_starts_with,
+    CONTROLLER_MOUSE_ENABLE_OFFSET, CONTROLLER_PAD_ENABLE_OFFSET, CONTROLLER_UPDATE_FUNCTION_START,
+    SourceEnables, body_update_copies_the_input_mode, code_starts_with,
 };
 
+const PAD_MODE: u32 = 0;
 const KEYBOARD_AND_MOUSE_MODE: u32 = 1;
-const HERO_BODY: usize = 0x1000;
-const HELD_BODY: usize = 0x2000;
+const SOURCE_ON: u32 = 1;
+const SOURCE_OFF: u32 = 0;
+
 const MAIN_EXE_COPY: [u8; 18] = [
     0x8B, 0x05, 0x39, 0x22, 0xFD, 0x00, 0x89, 0x87, 0xC8, 0x13, 0x00, 0x00, 0x89, 0x87, 0xC4, 0x13,
     0x00, 0x00,
@@ -28,46 +31,115 @@ fn copy_matches(variant: ExeVariant, bytes: &[u8; 18]) -> bool {
     )
 }
 
+struct FakeGame {
+    input_mode_global: u32,
+    hero: SourceEnables,
+    held: SourceEnables,
+}
+
+impl FakeGame {
+    fn in_mode(mode: u32) -> Self {
+        Self {
+            input_mode_global: mode,
+            hero: SourceEnables::from_words([SOURCE_ON, 0, 0]),
+            held: SourceEnables::from_words([SOURCE_ON, 0, 0]),
+        }
+    }
+
+    fn body_updates_copy_the_global_into_the_enables(&mut self) {
+        for enables in [&mut self.hero, &mut self.held] {
+            enables.mouse = self.input_mode_global;
+            enables.keyboard = self.input_mode_global;
+        }
+    }
+
+    fn controller_updates_read_the_enables(&mut self) {
+        self.hero = self.hero.for_the_update(false);
+        self.held = self.held.for_the_update(true);
+    }
+}
+
 #[test]
-fn the_held_body_updates_in_pad_mode_and_the_mode_goes_back_after() {
-    let kept = InputModeKept::for_body_update(HELD_BODY, Some(HELD_BODY), KEYBOARD_AND_MOUSE_MODE)
-        .expect("the held body's update is the one that is changed");
-    assert_eq!(kept.mode_during_the_update(), PAD_INPUT_MODE);
+fn the_held_controllers_keyboard_and_mouse_are_off_after_the_copy_in_keyboard_and_mouse_mode() {
+    let mut game = FakeGame::in_mode(KEYBOARD_AND_MOUSE_MODE);
+    game.body_updates_copy_the_global_into_the_enables();
+    game.controller_updates_read_the_enables();
+    assert_eq!(game.held.mouse, SOURCE_OFF);
+    assert_eq!(game.held.keyboard, SOURCE_OFF);
+    assert_eq!(game.held.pad, SOURCE_ON);
+}
+
+#[test]
+fn the_hero_controllers_enables_are_unchanged_in_keyboard_and_mouse_mode() {
+    let mut game = FakeGame::in_mode(KEYBOARD_AND_MOUSE_MODE);
+    game.body_updates_copy_the_global_into_the_enables();
+    game.controller_updates_read_the_enables();
     assert_eq!(
-        kept.mode_to_put_back(PAD_INPUT_MODE),
-        Some(KEYBOARD_AND_MOUSE_MODE)
+        game.hero,
+        SourceEnables::from_words([SOURCE_ON, KEYBOARD_AND_MOUSE_MODE, KEYBOARD_AND_MOUSE_MODE])
     );
 }
 
 #[test]
-fn the_local_hero_keeps_its_keyboard_and_mouse() {
+fn the_global_is_never_written_in_either_mode() {
+    for mode in [PAD_MODE, KEYBOARD_AND_MOUSE_MODE] {
+        let mut game = FakeGame::in_mode(mode);
+        game.body_updates_copy_the_global_into_the_enables();
+        game.controller_updates_read_the_enables();
+        assert_eq!(game.input_mode_global, mode);
+    }
+}
+
+#[test]
+fn in_pad_mode_the_held_and_the_hero_controller_are_both_left_as_the_copy_made_them() {
+    let mut game = FakeGame::in_mode(PAD_MODE);
+    game.body_updates_copy_the_global_into_the_enables();
+    let after_the_copy = game.hero;
+    game.controller_updates_read_the_enables();
+    assert_eq!(game.hero, after_the_copy);
+    assert_eq!(game.held, after_the_copy);
+}
+
+#[test]
+fn a_hold_frame_with_the_feed_cleared_still_has_the_held_controllers_keyboard_and_mouse_off() {
+    let mut game = FakeGame::in_mode(KEYBOARD_AND_MOUSE_MODE);
+    game.body_updates_copy_the_global_into_the_enables();
+    game.controller_updates_read_the_enables();
     assert_eq!(
-        InputModeKept::for_body_update(HERO_BODY, Some(HELD_BODY), KEYBOARD_AND_MOUSE_MODE),
-        None
+        (game.held.mouse, game.held.keyboard),
+        (SOURCE_OFF, SOURCE_OFF)
     );
 }
 
 #[test]
-fn nothing_is_changed_while_no_body_is_held() {
-    assert_eq!(
-        InputModeKept::for_body_update(HELD_BODY, None, KEYBOARD_AND_MOUSE_MODE),
-        None
-    );
+fn a_controller_that_is_no_held_bodys_is_never_changed() {
+    let enables =
+        SourceEnables::from_words([SOURCE_ON, KEYBOARD_AND_MOUSE_MODE, KEYBOARD_AND_MOUSE_MODE]);
+    assert_eq!(enables.for_the_update(false), enables);
 }
 
 #[test]
-fn a_game_already_in_pad_mode_is_left_alone() {
+fn the_enables_are_read_in_memory_order_pad_mouse_keyboard() {
     assert_eq!(
-        InputModeKept::for_body_update(HELD_BODY, Some(HELD_BODY), PAD_INPUT_MODE),
-        None
+        CONTROLLER_PAD_ENABLE_OFFSET + 4,
+        CONTROLLER_MOUSE_ENABLE_OFFSET
     );
+    assert_eq!(
+        CONTROLLER_MOUSE_ENABLE_OFFSET + 4,
+        CONTROLLER_KEYBOARD_ENABLE_OFFSET
+    );
+    let enables = SourceEnables::from_words([7, 8, 9]);
+    assert_eq!((enables.pad, enables.mouse, enables.keyboard), (7, 8, 9));
 }
 
 #[test]
-fn a_mode_the_game_wrote_during_the_update_is_not_overwritten() {
-    let kept = InputModeKept::for_body_update(HELD_BODY, Some(HELD_BODY), KEYBOARD_AND_MOUSE_MODE)
-        .expect("the held body's update is the one that is changed");
-    assert_eq!(kept.mode_to_put_back(KEYBOARD_AND_MOUSE_MODE), None);
+fn the_controller_update_is_picked_per_exe_and_matches_only_its_noted_start() {
+    assert_eq!(CONTROLLER_UPDATE_FUNCTION.rva(ExeVariant::Main), 0x500FE0);
+    assert_eq!(CONTROLLER_UPDATE_FUNCTION.rva(ExeVariant::Compat), 0x4FAAC0);
+    let mut found = CONTROLLER_UPDATE_FUNCTION_START.to_vec();
+    assert!(code_starts_with(&found, &CONTROLLER_UPDATE_FUNCTION_START));
+    found[9] ^= 1;
+    assert!(!code_starts_with(&found, &CONTROLLER_UPDATE_FUNCTION_START));
 }
 
 #[test]

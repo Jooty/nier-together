@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -51,16 +51,17 @@ automata_game = { path = "crates/automata_game" }
 automata_proto = { path = "crates/automata_proto" }
 automata_hook = { path = "crates/automata_hook" }
 replicant_game = { path = "crates/replicant_game" }
-kindred_ui_style = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
-kindred_wire = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
-kindred_hook = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
+kindred_ui_style = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
+kindred_wire = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
+kindred_hook = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
 replicant_proto = { path = "crates/replicant_proto" }
-kindred_net = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04", default-features = false }
+kindred_net = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36", default-features = false }
 nt_launcher_core = { path = "crates/nt_launcher_core" }
 nt_theme = { path = "crates/nt_theme" }
-kindred_launcher_core = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
-kindred_launcher = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
-kindred_build = { git = "https://github.com/Jooty/kindred.git", rev = "4af23981d2e4f824d4264bef8946bfdab093bb04" }
+kindred_launcher_core = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
+kindred_launcher = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
+kindred_build = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
+kindred_release = { git = "https://github.com/Jooty/kindred.git", rev = "1aacefa29c4c4620c609b239ea43ec5a8c8e2e36" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

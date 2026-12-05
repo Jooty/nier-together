@@ -10,6 +10,7 @@ pub use session_jump_gate::{
     SessionJumpOrigin, SessionJumpReadings, SessionJumpRefusal, decide_session_jump,
 };
 pub use session_jump_machine::{
-    SessionJumpAction, SessionJumpCharacters, SessionJumpMachine, SessionJumpStep,
+    SessionJumpAction, SessionJumpCharacters, SessionJumpMachine, SessionJumpStep, SubPhaseAction,
+    SubPhaseStep,
 };
 pub use session_jump_order::SessionJumpOrder;

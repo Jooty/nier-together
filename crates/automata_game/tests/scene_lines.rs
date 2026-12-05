@@ -30,6 +30,8 @@ fn readings(now_ms: u64) -> EventReadings {
         local_unattended: None,
         skip_asks_heard: Vec::new(),
         local_event_pause_open: false,
+        local_event_skip_taking: false,
+        clocks_heard: Vec::new(),
         pauses_heard: Vec::new(),
         progress: None,
     }

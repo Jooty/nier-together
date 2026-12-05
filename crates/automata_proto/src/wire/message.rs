@@ -1,14 +1,20 @@
 use automata_game::enemies::{
-    EnemyHits, EnemyId, EnemyRosterPart, EnemySpawn, GeneratorStates, LiveGenerators,
+    EnemyHits, EnemyId, EnemyNote, EnemyRosterPart, EnemySpawn, GeneratorAliveSet,
+    GeneratorSpawnsAsk, GeneratorStates, LiveGenerators,
 };
 use automata_game::enemy_lead::EnemyLead;
-use automata_game::event_follow::{EventAsk, EventId};
+use automata_game::event_follow::{EventAsk, EventClockNote, EventId};
+use automata_game::outfit_look::PlayerLook;
 use automata_game::pickups::ItemPickup;
+use automata_game::pings::PingNote;
+use automata_game::scene_flags::SceneFlagsPart;
 use automata_game::session_jump::SessionJumpOrder;
 use automata_game::shared_defeat::DefeatNote;
+use automata_game::signal_replay::SignalPost;
 use automata_game::story_follow::{StoryAsk, StoryAskAnswer, StoryMove};
 use automata_game::story_steps::{StoryStepAnswer, StoryStepAsk, StoryStepDone};
 use automata_game::travel::TeleportRequest;
+use automata_game::watch_pause::HostWorldStop;
 use kindred_wire::{
     EnvPrefixes, GameMessage, GameReadiness, Hello, InvitePrefixes, LinkPayload, LobbyCharacter,
     LobbyMessage, LobbyPayload, LobbyReady, LobbySave, LobbyStart, Member, MemberPing, Ping, Pong,
@@ -64,7 +70,20 @@ pub enum Message {
     StoryStepAnswer(StoryStepAnswer),
     EventPause { id: EventId, paused: bool },
     SessionJump(SessionJumpOrder),
+    Look(PlayerLook),
+    LookRule { any_look_allowed: bool },
+    BossWait { slot: u8, waiting: bool },
+    EventClock(EventClockNote),
+    WorldStop(HostWorldStop),
+    WorldPing(PingNote),
+    GeneratorAliveSet(GeneratorAliveSet),
+    GeneratorSpawnsAsk(GeneratorSpawnsAsk),
+    SceneFlags(SceneFlagsPart),
+    EnemyNote(EnemyNote),
+    SignalPost(SignalPost),
     LobbySave(LobbySave),
+    TalkAdvance { count: u32 },
+    BossVolley { id: EnemyId },
 }
 
 impl Message {
@@ -112,6 +131,19 @@ impl Message {
             Message::StoryStepAnswer(_) => "StoryStepAnswer",
             Message::EventPause { .. } => "EventPause",
             Message::SessionJump(_) => "SessionJump",
+            Message::Look(_) => "Look",
+            Message::LookRule { .. } => "LookRule",
+            Message::BossWait { .. } => "BossWait",
+            Message::EventClock(_) => "EventClock",
+            Message::WorldStop(_) => "WorldStop",
+            Message::WorldPing(_) => "WorldPing",
+            Message::GeneratorAliveSet(_) => "GeneratorAliveSet",
+            Message::GeneratorSpawnsAsk(_) => "GeneratorSpawnsAsk",
+            Message::SceneFlags(_) => "SceneFlags",
+            Message::EnemyNote(_) => "EnemyNote",
+            Message::SignalPost(_) => "SignalPost",
+            Message::TalkAdvance { .. } => "TalkAdvance",
+            Message::BossVolley { .. } => "BossVolley",
         }
     }
 
@@ -153,6 +185,19 @@ impl Message {
                 | Message::StoryStepAnswer(_)
                 | Message::EventPause { .. }
                 | Message::SessionJump(_)
+                | Message::Look(_)
+                | Message::LookRule { .. }
+                | Message::BossWait { .. }
+                | Message::EventClock(_)
+                | Message::WorldStop(_)
+                | Message::WorldPing(_)
+                | Message::GeneratorAliveSet(_)
+                | Message::GeneratorSpawnsAsk(_)
+                | Message::SceneFlags(_)
+                | Message::EnemyNote(_)
+                | Message::SignalPost(_)
+                | Message::TalkAdvance { .. }
+                | Message::BossVolley { .. }
         )
     }
 
@@ -210,6 +255,38 @@ impl Message {
                     })
                 }
             }
+            Message::GeneratorAliveSet(set) => {
+                if set.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange { field: "alive" })
+                }
+            }
+            Message::GeneratorSpawnsAsk(ask) => {
+                if ask.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange { field: "serials" })
+                }
+            }
+            Message::SceneFlags(part) => {
+                if part.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange {
+                        field: "scene_flags",
+                    })
+                }
+            }
+            Message::EnemyNote(note) => {
+                if note.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange {
+                        field: "enemy_note",
+                    })
+                }
+            }
             Message::EnemyLead(lead) => {
                 if lead.is_valid() {
                     Ok(())
@@ -257,6 +334,15 @@ impl Message {
                     Err(WireError::OutOfRange { field: "event" })
                 }
             }
+            Message::EventClock(note) => {
+                if note.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange {
+                        field: "event_clock",
+                    })
+                }
+            }
             Message::EventAsk(ask) => {
                 if ask.is_valid() {
                     Ok(())
@@ -291,12 +377,38 @@ impl Message {
                     })
                 }
             }
+            Message::SignalPost(post) => {
+                if post.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange {
+                        field: "signal_post",
+                    })
+                }
+            }
             Message::SessionJump(order) => {
                 if order.is_valid() {
                     Ok(())
                 } else {
                     Err(WireError::OutOfRange {
                         field: "session_jump",
+                    })
+                }
+            }
+            Message::Look(look) => {
+                if look.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange { field: "look" })
+                }
+            }
+            Message::BossWait { slot, .. } => validate_slot(*slot),
+            Message::WorldPing(note) => {
+                if note.is_valid() {
+                    Ok(())
+                } else {
+                    Err(WireError::OutOfRange {
+                        field: "world_ping",
                     })
                 }
             }
@@ -313,7 +425,11 @@ impl Message {
             | Message::EnemyGone(_)
             | Message::StoryAskAnswer(_)
             | Message::HostSaved { .. }
-            | Message::StoryStepAnswer(_) => Ok(()),
+            | Message::TalkAdvance { .. }
+            | Message::BossVolley { .. }
+            | Message::StoryStepAnswer(_)
+            | Message::LookRule { .. }
+            | Message::WorldStop(_) => Ok(()),
         }
     }
 }
@@ -381,6 +497,8 @@ impl GameMessage for Message {
                 | Message::LobbySave(_)
                 | Message::LobbyReady(_)
                 | Message::Pickup(_)
+                | Message::Look(_)
+                | Message::WorldPing(_)
         )
     }
 

@@ -1,5 +1,6 @@
 mod driver;
 mod driver_state;
+mod fallback_share;
 mod lead_state;
 mod lead_stream;
 mod spawn_share;

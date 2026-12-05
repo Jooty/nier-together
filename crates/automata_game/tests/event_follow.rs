@@ -39,6 +39,8 @@ fn readings(role: JumpRole, now_ms: u64) -> EventReadings {
         local_unattended: None,
         skip_asks_heard: Vec::new(),
         local_event_pause_open: false,
+        local_event_skip_taking: false,
+        clocks_heard: Vec::new(),
         pauses_heard: Vec::new(),
         progress: None,
     }
@@ -208,8 +210,12 @@ fn the_guest_play_is_held_when_the_hosts_start_is_long_past_and_ended() {
     let mut machine = guest();
     guest_hears_start(&mut machine, event(1), 1_000);
     guest_hears_end(&mut machine, event(1), false, 2_000);
-    machine.step(&readings(JumpRole::Guest, 30_000));
-    assert_eq!(machine.on_play_request(event(1), 30_000), PlayVerdict::Hold);
+    let long_past_ms = 2_000 + HOST_EVENT_START_REMEMBERED_MS + 1;
+    machine.step(&readings(JumpRole::Guest, long_past_ms));
+    assert_eq!(
+        machine.on_play_request(event(1), long_past_ms),
+        PlayVerdict::Hold
+    );
 }
 
 #[test]

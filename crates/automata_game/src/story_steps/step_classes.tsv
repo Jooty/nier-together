@@ -68,7 +68,7 @@ HackingRequestStartAction	0xC42318	0xC382D8	story	guess	a step or gate of the gr
 HackingRetryAction	0xC42060	0xC38020	story	guess	a step or gate of the graph's own flow: it moves the story for both players
 HackingStageDmgAction	0xC42108	0xC380C8	story	guess	a step or gate of the graph's own flow: it moves the story for both players
 HackingStageDmgSwitchAction	0xC421B8	0xC38178	story	guess	a step or gate of the graph's own flow: it moves the story for both players
-HapGoalLocationAction	0xC4CE60	0xC42E20	one_player	guess	it belongs to one player (a talk, shop, pickup, tutorial, menu, marker or the own body)
+HapGoalLocationAction	0xC4CE60	0xC42E20	area	guess	it fires when a body reaches the goal: a watching or distant guest never does, so the host's done is taken and its ACTIVE never
 HapLocationAction	0xC4C798	0xC42758	one_player	guess	it belongs to one player (a talk, shop, pickup, tutorial, menu, marker or the own body)
 HapMultiMarkLocationAction	0xC4D090	0xC43050	one_player	guess	it belongs to one player (a talk, shop, pickup, tutorial, menu, marker or the own body)
 HapSOSLocationAction	0xC4CF50	0xC42F10	one_player	guess	it belongs to one player (a talk, shop, pickup, tutorial, menu, marker or the own body)

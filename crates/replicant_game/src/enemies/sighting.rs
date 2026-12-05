@@ -10,6 +10,7 @@ pub struct EnemySighting {
     pub class_id: i32,
     pub position: [f32; 3],
     pub yaw_radians: f32,
+    pub up: Option<[f32; 3]>,
     pub motion: Option<LayerMotion>,
     pub hp: i32,
     pub max_hp: i32,

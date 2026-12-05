@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::enemies::{
-    EnemyId, EnemySpawn, GENERATOR_STATES_IN_ONE_MESSAGE, GeneratorState, GeneratorStates,
-    MOST_GENERATOR_STATES_TOLD, MOST_HOST_SPAWNS_HELD,
+    EnemyId, EnemySpawn, GENERATOR_STATES_IN_ONE_MESSAGE, GeneratorAliveSet, GeneratorSpawnsAsk,
+    GeneratorState, GeneratorStates, MOST_GENERATOR_STATES_TOLD, MOST_HOST_SPAWNS_HELD,
+    MOST_SERIALS_OF_ONE_GENERATOR_ON_THE_WIRE,
 };
 
 /// A spawn a copy saw its own generator make.
@@ -21,12 +22,13 @@ pub struct ObservedSpawn {
 }
 
 /// The host's book of its generators' spawns: the serial each one got, the ones still there, and
-/// the generator states the guest was told.
+/// the generator states and alive sets the guest was told.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HostSpawns {
     serials_given: BTreeMap<u32, u32>,
     living: BTreeMap<EnemyId, (EnemySpawn, u32)>,
     states_told: BTreeMap<u32, GeneratorState>,
+    alive_sets_told: BTreeMap<u32, GeneratorAliveSet>,
 }
 
 impl HostSpawns {
@@ -100,7 +102,54 @@ impl HostSpawns {
             .collect()
     }
 
+    /// The alive set of each started generator whose run or spawns still there changed since
+    /// the guest was told; a generator with more spawns than one message holds is not told.
+    pub fn alive_sets_to_tell(&mut self, current: &[GeneratorState]) -> Vec<GeneratorAliveSet> {
+        self.alive_sets_told
+            .retain(|generator, _| current.iter().any(|state| state.generator == *generator));
+        let mut sets = Vec::new();
+        for state in current.iter().filter(|state| !state.phase.is_not_started()) {
+            let alive: Vec<u32> = self
+                .living
+                .keys()
+                .filter_map(|id| match id {
+                    EnemyId::Generated { generator, serial } if *generator == state.generator => {
+                        Some(*serial)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if alive.len() > MOST_SERIALS_OF_ONE_GENERATOR_ON_THE_WIRE {
+                continue;
+            }
+            let set = GeneratorAliveSet {
+                state: *state,
+                alive,
+            };
+            if self.alive_sets_told.get(&state.generator) != Some(&set) {
+                self.alive_sets_told.insert(state.generator, set.clone());
+                sets.push(set);
+            }
+        }
+        sets
+    }
+
+    /// The spawns the guest asked for that are still there, to be told again.
+    pub fn spawns_asked(&self, ask: &GeneratorSpawnsAsk) -> Vec<EnemySpawn> {
+        ask.serials
+            .iter()
+            .filter_map(|serial| {
+                self.living.get(&EnemyId::Generated {
+                    generator: ask.generator,
+                    serial: *serial,
+                })
+            })
+            .map(|(spawn, _)| *spawn)
+            .collect()
+    }
+
     pub fn forget_what_the_guest_was_told(&mut self) {
         self.states_told.clear();
+        self.alive_sets_told.clear();
     }
 }

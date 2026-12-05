@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::enemies::{
     DEFEATED_ENEMY_IS_TAKEN_AWAY_MS_AFTER_THE_HOSTS_IS_GONE, EnemyId, EnemySpawn,
-    GENERATOR_SLOT_STATE_ENEMY_NOT_MADE, GENERATOR_SLOT_STATE_FREED, GeneratorSlot, GeneratorState,
-    MOST_HOST_SPAWNS_HELD,
+    GENERATOR_SLOT_STATE_ENEMY_NOT_MADE, GENERATOR_SLOT_STATE_FREED, GeneratorBook, GeneratorSlot,
+    GeneratorState, MOST_HOST_SPAWNS_HELD,
 };
 
 /// Why the guest takes a slot out of its own generator.
@@ -346,6 +346,35 @@ impl GuestGenerators {
             "enemies: {} is gone here while the host still has it, it is made again when its generator next runs here",
             id.label()
         ))
+    }
+
+    /// What this copy holds of one generator's spawns: the ones not over on the host, all of
+    /// them, and whether one is in a slot or loading right now.
+    pub fn book_of(&self, generator: u32) -> GeneratorBook {
+        let mut book = GeneratorBook::default();
+        for held in self.of_generator(generator) {
+            book.held.insert(held.spawn.serial);
+            if held.over.is_some() {
+                continue;
+            }
+            book.alive.insert(held.spawn.serial);
+            if matches!(
+                held.stage,
+                SpawnStage::InASlot | SpawnStage::LoadingWithoutAGenerator
+            ) {
+                book.being_made = true;
+            }
+        }
+        book
+    }
+
+    /// The host's alive set does not have these: each is taken away as if the host's game had
+    /// taken it away.
+    pub fn take_away_extras(&mut self, extras: &[EnemyId]) -> Vec<String> {
+        extras
+            .iter()
+            .filter_map(|id| self.hear_gone(*id, false))
+            .collect()
     }
 
     fn of_generator(&self, generator: u32) -> impl Iterator<Item = &HeldSpawn> {

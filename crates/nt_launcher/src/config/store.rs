@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use nt_launcher_core::{
-    DEFAULT_ENEMY_DAMAGE_PERCENT, DEFAULT_ENEMY_HEALTH_PERCENT, MAX_ENEMY_DAMAGE_PERCENT,
-    MAX_ENEMY_HEALTH_PERCENT, PlayerSettings, SessionOptions,
+    DEFAULT_ENEMY_DAMAGE_PERCENT, DEFAULT_ENEMY_HEALTH_PERCENT, KeyboardMouseFixes,
+    MAX_ENEMY_DAMAGE_PERCENT, MAX_ENEMY_HEALTH_PERCENT, PlayerSettings, SessionOptions,
 };
 
 use kindred_launcher::saved::SavedConfig;
@@ -39,10 +39,16 @@ pub struct NierSettings {
         skip_serializing_if = "is_default_enemy_damage_percent"
     )]
     pub enemy_damage_percent: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_look_allowed: bool,
     #[serde(default, skip_serializing_if = "is_default_start")]
     pub start: StartSetting,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub character_ids: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "is_default_keyboard_mouse")]
+    pub keyboard_mouse: KeyboardMouseFixes,
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub open_join_links: bool,
 }
 
 impl Default for NierSettings {
@@ -57,8 +63,11 @@ impl Default for NierSettings {
             show_party_frame: true,
             enemy_health_percent: DEFAULT_ENEMY_HEALTH_PERCENT,
             enemy_damage_percent: DEFAULT_ENEMY_DAMAGE_PERCENT,
+            any_look_allowed: false,
             start: StartSetting::default(),
             character_ids: BTreeMap::new(),
+            keyboard_mouse: KeyboardMouseFixes::default(),
+            open_join_links: true,
         }
     }
 }
@@ -79,6 +88,7 @@ impl NierSettings {
             show_ping: self.show_ping,
             enemy_health_percent: self.enemy_health_percent,
             enemy_damage_percent: self.enemy_damage_percent,
+            any_look_allowed: self.any_look_allowed,
         }
         .clamped()
     }
@@ -95,6 +105,7 @@ impl NierSettings {
         self.show_ping = options.show_ping;
         self.enemy_health_percent = options.enemy_health_percent.min(MAX_ENEMY_HEALTH_PERCENT);
         self.enemy_damage_percent = options.enemy_damage_percent.min(MAX_ENEMY_DAMAGE_PERCENT);
+        self.any_look_allowed = options.any_look_allowed;
     }
 
     pub fn set_character_id(&mut self, game_id: &str, id: &str) -> bool {
@@ -132,4 +143,8 @@ fn is_default_enemy_health_percent(value: &u16) -> bool {
 
 fn is_default_enemy_damage_percent(value: &u16) -> bool {
     *value == DEFAULT_ENEMY_DAMAGE_PERCENT
+}
+
+fn is_default_keyboard_mouse(value: &KeyboardMouseFixes) -> bool {
+    *value == KeyboardMouseFixes::default()
 }

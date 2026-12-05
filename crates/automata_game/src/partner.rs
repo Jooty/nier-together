@@ -2,6 +2,7 @@ mod body_fields;
 mod body_snapshot;
 mod camera_keep;
 mod controller_code;
+mod dash_effect_probe;
 mod drive_setting;
 mod engine_partner_choice;
 mod error_bands;
@@ -18,6 +19,7 @@ mod partner_machine;
 mod partner_presence;
 mod player_entries;
 mod pod_aim;
+mod pod_skill_watch;
 mod press_timers;
 mod remote_input;
 mod send_pacer;
@@ -33,12 +35,20 @@ pub use body_fields::{BodyFields, GiveBack, gives_fields_back};
 pub use body_snapshot::{BodySnapshot, speed_for_wire, state_id_for_wire};
 pub use camera_keep::CameraKept;
 pub use controller_code::{code_starts_with, controller_calls_match, process_buttons_stores_match};
+pub use dash_effect_probe::{
+    BLUR_BUFFER_FACTORY_START, BlurBufferMade, BlurKind, EFFECT_START_BY_IDS_FUNCTION_START,
+    PartnerDashStart, blur_buffer_line, blur_comes_with_a_dash, millis_since,
+    partner_body_effect_line, partner_dash_start_line,
+};
 pub use drive_setting::PartnerDrive;
 pub use engine_partner_choice::{
     BuddyFlagWrite, BuddyFlags, EngineChoiceLeftAlone, EnginePartnerChoice, EnginePartnerReadings,
     buddy_flag_hash, choose_engine_partner, engine_partner_spawn_code_is_the_noted_one,
 };
-pub use error_bands::{PositionCorrection, PositionCorrector, facing_error, facing_needs_write};
+pub use error_bands::{
+    CorrectionReport, PositionCorrection, PositionCorrector, PositionSample, SampleCorrector,
+    facing_error, facing_needs_write, position_correction_line, teleport_distance_at,
+};
 pub use extra_body_roster::{
     ExtraBodyRoster, ExtraBodyStep, MAX_EXTRA_BODIES, OtherPlayer, RosterReadings, SlotStep,
 };
@@ -48,10 +58,11 @@ pub use free_rule::{
 };
 pub use held_bodies::{HeldBodies, MAX_HELD_BODIES};
 pub use hello_rule::{HelloRule, HeroIdentity};
-pub use input_mode_keep::{InputModeKept, body_update_copies_the_input_mode};
+pub use input_mode_keep::{SourceEnables, body_update_copies_the_input_mode};
 pub use inputs_by_slot::InputsBySlot;
 pub use own_dash_cut::{
-    OwnDashCut, buttons_let_go, is_a_dash_state, own_dash_cut_line, start_cuts_a_dash,
+    OwnDashCut, buttons_let_go, is_a_dash_state, is_the_dash_state, own_dash_cut_line,
+    start_cuts_a_dash,
 };
 pub use partner_body_status::partner_body_status_line;
 pub use partner_data_wait::{PartnerDataReading, PartnerDataStep, PartnerDataWait};
@@ -62,6 +73,11 @@ pub use partner_machine::{
 pub use partner_presence::{partner_is_in_play, partner_positions_apply};
 pub use player_entries::{PlayerEntry, player_entries};
 pub use pod_aim::{AimRayPoints, PodAim};
+pub use pod_skill_watch::{
+    BODY_POD_PROGRAM_REQUEST_ACTIVE_OFFSET, BODY_POD_PROGRAM_REQUEST_ID_OFFSET,
+    POD_PROGRAM_STEP_FUNCTION_START, POD_SKILL_WATCH_LOGS_LIMIT, PodSkillWatch, PodSkillWatchEvent,
+    is_a_pod_skill_state, pod_program_button_is_held,
+};
 pub use press_timers::button_words_after_presses;
 pub use remote_input::{InputFeed, RemoteInput};
 pub use send_pacer::SendPacer;
@@ -86,6 +102,8 @@ pub const BODY_ROTATION_EULER_OFFSET: u32 = 0x90;
 pub const BODY_FACING_OFFSET: u32 = 0x94;
 pub const BODY_FLAGS_OFFSET: u32 = 0x598;
 pub const BODY_MODEL_ID_OFFSET: u32 = 0x5B8;
+pub const BODY_ACCESSORY_CODE_OFFSET: u32 = 0x170BC;
+pub const BODY_OUTFIT_VARIANT_OFFSET: u32 = 0x170C4;
 pub const BODY_SUSPEND_FLAGS_OFFSET: u32 = 0x5C0;
 pub const BODY_ENTITY_POINTER_OFFSET: u32 = 0x610;
 pub const BODY_STATE_OFFSET: u32 = 0x670;
@@ -149,7 +167,10 @@ pub const BODY_UPDATE_FUNCTION_START: [u8; 20] = [
     0xA0, 0x02, 0x00, 0x00,
 ];
 pub const BODY_UPDATE_INPUT_MODE_COPY_LEN: usize = 18;
-pub const PAD_INPUT_MODE: u32 = 0;
+pub const CONTROLLER_UPDATE_FUNCTION_START: [u8; 20] = [
+    0x48, 0x89, 0x5C, 0x24, 0x20, 0x56, 0x48, 0x83, 0xEC, 0x50, 0x0F, 0x29, 0x74, 0x24, 0x40, 0x48,
+    0x8B, 0xD9, 0x48, 0x8B,
+];
 
 pub const POD_SHOT_UPDATE_FUNCTION_START: [u8; 38] = [
     0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x70, 0x18, 0x48, 0x89, 0x78, 0x20, 0x55,
@@ -214,6 +235,18 @@ pub const POSITION_ERROR_LEFT_ALONE: f32 = 0.1;
 pub const POSITION_ERROR_TELEPORTED: f32 = 1.0;
 pub const POSITION_NUDGE_FRACTION: f32 = 0.2;
 pub const TELEPORT_MIN_INTERVAL_MS: u64 = 500;
+pub const TELEPORT_ERROR_IS_THIS_MANY_SECONDS_OF_TRAVEL: f32 = 0.5;
+pub const TELEPORT_DISTANCE_AT_REST_UNITS: f32 = 2.5;
+pub const NUDGE_STEP_AT_REST_LARGEST_UNITS: f32 = 0.3;
+pub const MOVING_POSITION_ERROR_LEFT_ALONE: f32 = 0.6;
+pub const PREDICTION_AGE_CAP_MS: u64 = 120;
+pub const SAMPLE_INTERVAL_FLOOR_MS: u64 = 33;
+pub const SAMPLE_INTERVAL_CEILING_MS: u64 = 100;
+pub const VELOCITY_GAP_LIMIT_MS: u64 = 250;
+pub const VELOCITY_BLEND_FRACTION: f32 = 0.5;
+pub const MOVING_VELOCITY_ABOVE_UNITS_PER_SECOND: f32 = 0.5;
+pub const FIRST_CORRECTION_TICK_MS: u64 = 16;
+pub const CORRECTION_REPORT_INTERVAL_MS: u64 = 1_000;
 pub const FACING_ERROR_WRITTEN_RADIANS: f32 = 1.0;
 pub const DIFFERING_MESSAGES_BEFORE_STATE_START: u32 = 6;
 pub const NEVER_STARTED_STATES: [u16; 7] = [0x1B, 0x35, 0x36, 0x3B, 0x41, 0x68, 0x6A];

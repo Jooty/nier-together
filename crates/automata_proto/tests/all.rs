@@ -1,11 +1,17 @@
+#[path = "boss_volley_wire.rs"]
+mod boss_volley_wire;
 #[path = "defeat_wire.rs"]
 mod defeat_wire;
+#[path = "enemy_note_wire.rs"]
+mod enemy_note_wire;
 #[path = "event_wire.rs"]
 mod event_wire;
 #[path = "generator_counts_wire.rs"]
 mod generator_counts_wire;
 #[path = "golden_wire.rs"]
 mod golden_wire;
+#[path = "look_wire.rs"]
+mod look_wire;
 #[path = "member_wire.rs"]
 mod member_wire;
 #[path = "pickup_wire.rs"]
@@ -14,16 +20,22 @@ mod pickup_wire;
 mod save_wire;
 #[path = "session_jump_wire.rs"]
 mod session_jump_wire;
+#[path = "signal_wire.rs"]
+mod signal_wire;
 #[path = "skip_vote_wire.rs"]
 mod skip_vote_wire;
 #[path = "story_step_wire.rs"]
 mod story_step_wire;
 #[path = "story_wire.rs"]
 mod story_wire;
+#[path = "talk_wire.rs"]
+mod talk_wire;
 #[path = "watch_wire.rs"]
 mod watch_wire;
 #[path = "wire.rs"]
 mod wire;
+#[path = "world_ping_wire.rs"]
+mod world_ping_wire;
 
 use std::collections::BTreeSet;
 use std::path::Path;

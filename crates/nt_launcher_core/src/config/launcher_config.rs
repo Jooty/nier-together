@@ -9,6 +9,8 @@ use crate::profile::{GameProfile, default_profile};
 
 pub type TransportFactory = Arc<dyn Fn() -> Result<Box<dyn Transport>, NetError> + Send + Sync>;
 
+pub const NIER_RELAY_URL: &str = "https://nt-relay.ctrldevil.com";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherConfig {
     pub name: String,
@@ -32,6 +34,14 @@ impl LauncherConfig {
             name: clean_name(name),
             build: GameWire::of(profile).session_build(),
         }
+    }
+}
+
+/// The network setup of a NieR session: our relay is the home relay, and the official ones are its backup.
+pub fn nier_iroh_config() -> IrohConfig {
+    IrohConfig {
+        own_relay_url: Some(NIER_RELAY_URL),
+        ..IrohConfig::for_game::<replicant_proto::Message>()
     }
 }
 

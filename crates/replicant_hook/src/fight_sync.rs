@@ -16,7 +16,8 @@ pub(crate) use pop::{
 };
 pub(crate) use prompt_follow::{open_ui_dialog_page, shown_ui_dialog_id};
 pub(crate) use state::{
-    covers_phase, install, own_call_queued, partner_call_queued, streamed_in_this_fight,
+    covers_phase, host_entry_is_in_the_stream, install, own_call_queued, partner_call_queued,
+    streamed_in_this_fight,
 };
 pub(crate) use tape::tape_native_result;
 pub(crate) use tick::{queued_call_is_ours, script_manager_state, tick};

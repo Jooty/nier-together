@@ -1,0 +1,118 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload a Forgejo release (needs a tag ref); false builds everything and uploads nothing"
+        default: "false"
+
+env:
+  CARGO_TERM_COLOR: always
+  NIERTOGETHER_CHANNEL: release
+  HOOKS: "replicant:replicant_hook automata:automata_hook"
+  SIGNING_KEY_FILE: /run/ci-runner/release-signing.key
+
+jobs:
+  release:
+    runs-on: legion
+    timeout-minutes: 90
+    steps:
+      - name: Clone
+        run: |
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" clone --quiet "$GESTALT_GIT_URL/${{ github.repository }}" source
+          git -C source checkout --quiet "${{ github.sha }}"
+          # The runner reaches only the Forgejo front and crates.io, so the kindred pin is fetched from its Forgejo copy.
+          # The token sits in the runner's global git config only for this job: the last step removes it.
+          git config --global http."$GESTALT_GIT_URL/".extraHeader "Authorization: token ${{ github.token }}"
+          git config --global url."$GESTALT_GIT_URL/ctrldevil/kindred".insteadOf https://github.com/Jooty/kindred
+          if [ "${{ github.ref_type }}" = "tag" ]; then version="${{ github.ref_name }}"; else version="dev-$(git -C source rev-parse --short HEAD)"; fi
+          echo "NIERTOGETHER_VERSION=$version" >> "$GITHUB_ENV"
+          if [ -n "${{ vars.REPLICANT_COOP_RELEASE_PUBLIC_KEY_HEX }}" ]; then
+            echo "NIERTOGETHER_UPDATE_PUBLIC_KEY_HEX=${{ vars.REPLICANT_COOP_RELEASE_PUBLIC_KEY_HEX }}" >> "$GITHUB_ENV"
+          else
+            echo "No release public key variable is set: the launcher is built with its development update key."
+          fi
+
+      - name: Fetch the crates
+        working-directory: source
+        run: |
+          git ls-remote https://github.com/Jooty/kindred.git HEAD | cut -c1-12
+          cargo fetch --locked --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu
+
+      - name: Build the hooks and the launchers
+        working-directory: source
+        run: |
+          set -euo pipefail
+          for hook in $HOOKS; do
+            env -u NIERTOGETHER_UPDATE_URL -u NIERTOGETHER_LOG_TOKEN windows-cargo build -p "${hook#*:}" --release --locked --target x86_64-pc-windows-msvc
+          done
+          env -u NIERTOGETHER_UPDATE_URL -u NIERTOGETHER_LOG_TOKEN windows-cargo build -p nt_launcher --release --locked --target x86_64-pc-windows-msvc
+          env -u NIERTOGETHER_UPDATE_URL -u NIERTOGETHER_LOG_TOKEN cargo build -p nt_launcher --release --locked
+
+      - name: Collect the release files
+        working-directory: source
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir dist
+          for hook in $HOOKS; do
+            cp "target/x86_64-pc-windows-msvc/release/${hook#*:}.dll" "dist/${hook#*:}.dll"
+          done
+          cp target/x86_64-pc-windows-msvc/release/nt_launcher.exe dist/niertogether-launcher.exe
+          cp target/release/nt_launcher dist/niertogether-launcher-linux
+
+      - name: Make and sign the manifest
+        working-directory: source
+        run: |
+          set -euo pipefail
+          hook_files=()
+          for hook in $HOOKS; do
+            hook_files+=(--file "hook:windows:${hook%%:*}=dist/${hook#*:}.dll")
+          done
+          cargo run --locked --quiet -p xtask -- manifest \
+            --channel release \
+            --version "$NIERTOGETHER_VERSION" \
+            --commit "$(git rev-parse HEAD)" \
+            --commit-time "$(git show -s --format=%ct HEAD)" \
+            "${hook_files[@]}" \
+            --file launcher:windows=dist/niertogether-launcher.exe \
+            --file launcher:linux=dist/niertogether-launcher-linux \
+            --out dist/manifest.json
+          if [ -r "$SIGNING_KEY_FILE" ]; then
+            cargo run --locked --quiet -p xtask -- sign --key-file "$SIGNING_KEY_FILE" dist/manifest.json
+          else
+            echo "No signing key at $SIGNING_KEY_FILE: manifest.json is NOT signed and this build must not be released."
+          fi
+          (cd dist && sha256sum *.dll niertogether-launcher.exe niertogether-launcher-linux manifest.json > SHA256SUMS)
+          ls -l dist
+
+      - name: Release
+        if: github.ref_type == 'tag' && github.event.inputs.publish != 'false'
+        working-directory: source
+        run: |
+          set -euo pipefail
+          [ -f dist/manifest.json.sig ] || { echo "Refusing to release without manifest.json.sig"; exit 1; }
+          api="$GESTALT_GIT_URL/api/v1/repos/${{ github.repository }}"
+          auth="Authorization: token ${{ github.token }}"
+          tag="${{ github.ref_name }}"
+          previous="$(git describe --tags --abbrev=0 --match 'v*' "${tag}^" 2>/dev/null || true)"
+          range="${previous:+${previous}..}${tag}"
+          notes="$(git log "$range" --format='- %s')"
+          release=$(curl -sS -H "$auth" "$api/releases/tags/$tag")
+          if [ "$(jq -r '.id // empty' <<<"$release")" = "" ]; then
+            release=$(curl -fsS -H "$auth" -H "Content-Type: application/json" -d "$(jq -n --arg tag "$tag" --arg notes "$notes" '{tag_name: $tag, name: $tag, body: $notes, draft: true}')" "$api/releases")
+          fi
+          id=$(jq -r .id <<<"$release")
+          for file in dist/*.dll dist/niertogether-launcher.exe dist/niertogether-launcher-linux dist/manifest.json dist/manifest.json.sig dist/SHA256SUMS; do
+            name=$(basename "$file")
+            if jq -e --arg name "$name" '.assets // [] | any(.name == $name)' <<<"$release" >/dev/null; then continue; fi
+            curl -fsS -H "$auth" -F "attachment=@$file" "$api/releases/$id/assets?name=$name" >/dev/null
+          done
+          echo "release $tag is id $id"
+
+      - name: Remove the job credentials
+        if: always()
+        run: git config --global --remove-section "http.$GESTALT_GIT_URL/" || true

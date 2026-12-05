@@ -1,11 +1,12 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use replicant_game::Replicant;
+use replicant_game::offsets::ACTOR_DRAWN_FLAG_OFFSET;
 use replicant_game::puppet::{
-    BodyInfo, LayerMotion, PuppetPose, RetirePlan, SpawnResult, body_info, distance_between,
-    read_actor_draw_report, retire_plan,
+    BodyInfo, LayerMotion, PuppetHideReason, PuppetPose, RetirePlan, SpawnResult, body_info,
+    distance_between, read_actor_draw_report, retire_plan,
 };
+use replicant_game::{GameMemory, Replicant};
 use replicant_proto::{PartnerActivity, PartnerBody, RiddenBoar, WeaponState};
 
 use crate::build_gate::VerifiedBuild;
@@ -23,6 +24,7 @@ use crate::puppet::weapon::PuppetWeapon;
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry::new());
 const DRAW_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+static PUPPET_HIDDEN_BY_US: Mutex<Option<PuppetHideReason>> = Mutex::new(None);
 
 #[derive(Debug)]
 struct Entry {
@@ -77,6 +79,41 @@ pub fn spawn_ghost(
     }
     game.playable_actor()?;
     register(build, &game, &mut registry, start, body_info(body), pack).map(SpawnResult::Created)
+}
+
+pub(crate) fn set_first_puppet_hidden(build: &VerifiedBuild, reason: Option<PuppetHideReason>) {
+    let mut hidden_for = PUPPET_HIDDEN_BY_US
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if reason.is_none() && hidden_for.is_none() {
+        return;
+    }
+    let registry = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(entry) = registry.entries.first() else {
+        return;
+    };
+    let mut memory = InProcessMemory::new(build);
+    if memory
+        .write_u8(
+            entry.puppet.actor() + ACTOR_DRAWN_FLAG_OFFSET,
+            u8::from(reason.is_none()),
+        )
+        .is_err()
+    {
+        return;
+    }
+    let changed = reason != *hidden_for;
+    *hidden_for = reason;
+    if !changed {
+        return;
+    }
+    log_line(&match reason {
+        Some(reason) => format!(
+            "ghost: the partner's puppet is hidden ({}, drawn byte 0)",
+            reason.describe()
+        ),
+        None => "ghost: the partner's puppet is shown again".to_string(),
+    });
 }
 
 pub fn first_actor_address() -> Option<u64> {

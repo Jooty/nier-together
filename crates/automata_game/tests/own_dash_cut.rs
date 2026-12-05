@@ -1,5 +1,6 @@
 use automata_game::partner::{
-    OwnDashCut, buttons_let_go, is_a_dash_state, own_dash_cut_line, start_cuts_a_dash,
+    OwnDashCut, SourceEnables, buttons_let_go, is_a_dash_state, own_dash_cut_line,
+    start_cuts_a_dash,
 };
 
 const DASH: i32 = 0x12;
@@ -17,6 +18,9 @@ fn cut(held_now: u32, held_at_start: Option<u32>) -> OwnDashCut {
         held_buttons_at_the_dash_start: held_at_start,
         speed: 1000.0,
         input_ignore_seconds: 0.0,
+        source_enables: Some(SourceEnables::from_words([1, 0, 0])),
+        stick_length: 120.0,
+        input_mode: Some(1),
         inside_a_held_body_update: false,
         caller_rvas: vec![0x42_DEF4, 0x43_0D0F],
     }
@@ -77,4 +81,22 @@ fn the_line_names_the_states_the_buttons_and_the_callers() {
     assert!(line.contains("a held body's update was running: no"));
     assert!(line.contains("game code on the stack 0x42DEF4, 0x430D0F"));
     assert!(line.ends_with("(line 3, at most 40 a minute)"));
+}
+
+#[test]
+fn the_line_names_the_stick_length_the_source_enables_and_the_input_mode() {
+    let line = own_dash_cut_line(&cut(DASH_BUTTON_BIT, Some(DASH_BUTTON_BIT)), 3, 40);
+    assert!(line.contains("stick length 120"));
+    assert!(line.contains("source enables (pad 1, mouse 0, keyboard 0)"));
+    assert!(line.contains("input mode 1"));
+}
+
+#[test]
+fn unread_enables_and_input_mode_are_named_as_not_read() {
+    let mut unread = cut(DASH_BUTTON_BIT, None);
+    unread.source_enables = None;
+    unread.input_mode = None;
+    let line = own_dash_cut_line(&unread, 1, 40);
+    assert!(line.contains("source enables (not read)"));
+    assert!(line.contains("input mode not read"));
 }

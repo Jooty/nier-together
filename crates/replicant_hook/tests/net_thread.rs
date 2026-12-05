@@ -9,7 +9,7 @@ use replicant_proto::STORY_MODE;
 use replicant_proto::{
     BuildGate, CombatEvent, EnemyGone, EnemyGoneReason, EnemyId, FollowPhase, GameReadiness,
     Member, Message, PathInfo, PlayerSettings, PlayerState, Reject, RejectReason, SessionOptions,
-    Welcome,
+    Welcome, WorldPingNote,
 };
 
 const BUILD: BuildGate = BuildGate {
@@ -238,6 +238,27 @@ fn relayed_game_messages_from_the_launcher_wait_in_the_inbox() {
     assert!(game.take_relayed(|_| true).is_empty());
 }
 
+fn world_ping() -> Message {
+    Message::WorldPing(WorldPingNote {
+        phase: 3,
+        point: [1.5, -2.0, 3.25],
+        target: None,
+    })
+}
+
+#[test]
+fn a_world_ping_from_the_partner_waits_in_the_inbox_with_its_sender() {
+    let (mut launcher, game) = start_game();
+    link_up(&mut launcher, &game);
+    launcher.say_relayed(&world_ping());
+    let mut taken = Vec::new();
+    assert!(wait_until(|| {
+        taken.extend(game.take_relayed_from(|message| matches!(message, Message::WorldPing(_))));
+        !taken.is_empty()
+    }));
+    assert_eq!(taken, vec![(PARTNER_SLOT, world_ping())]);
+}
+
 #[test]
 fn relayed_game_messages_from_the_game_reach_the_launcher() {
     let (mut launcher, game) = start_game();
@@ -377,7 +398,7 @@ fn game_events_wait_while_the_partner_is_not_in_play() {
 fn the_games_readiness_report_reaches_the_launcher_and_goes_stale() {
     let (mut launcher, game) = start_game();
     link_up(&mut launcher, &game);
-    game.report_readiness(GameReadiness::InPlay, Default::default());
+    game.report_readiness(GameReadiness::InPlay, Default::default(), false);
     assert!(launcher.wait_until(|launcher| {
         launcher
             .received

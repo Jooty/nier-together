@@ -1,3 +1,4 @@
+use crate::app::JoinLinksExt;
 use crate::app::NierLauncherExt;
 use eframe::egui::{
     Align, Align2, Layout, Rect, Response, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
@@ -10,7 +11,8 @@ use crate::app::parts::{
     paint_double_rule,
 };
 use crate::app::style::{body_font, small_font};
-use crate::app::{NetForms, NierLauncher, Screen};
+use crate::app::{NetForms, NierLauncher};
+use crate::join_link::invite_link;
 use crate::net::NetState;
 
 const TICKET_LEFT_PX: f32 = 24.0;
@@ -34,6 +36,12 @@ const CLOSE_LOBBY_LABEL: &str = "Close lobby";
 const LEAVE_LABEL: &str = "Leave";
 const HOME_LABEL: &str = "Home";
 const TICKET_COPY_SALT: &str = "lobby-ticket";
+const INVITE_COPY_SALT: &str = "lobby-invite-link";
+const INVITE_LINE_LABEL: &str = "Copy invite link";
+const INVITE_LINE_WIDTH_PX: f32 = 200.0;
+const INVITE_LINE_MIN_WIDTH_PX: f32 = 150.0;
+const TICKET_LINE_SHARED_MIN_WIDTH_PX: f32 = 140.0;
+const TICKET_TO_INVITE_PX: f32 = 16.0;
 
 enum TicketShown {
     Copy(String),
@@ -57,9 +65,13 @@ pub(super) fn draw_lobby_bar(ui: &mut Ui, launcher: &mut NierLauncher, forms: &m
         )
         .inner;
     let key_left = bar.left() + TICKET_LEFT_PX;
-    let line_rect = ticket_line_rect(bar, actions_left);
-    let line_width = line_rect.width();
     let shown = ticket_shown(launcher, forms, &state);
+    let (line_rect, invite_rect) = if matches!(shown, TicketShown::Copy(_)) {
+        copy_line_rects(bar, actions_left)
+    } else {
+        (ticket_line_rect(bar, actions_left), None)
+    };
+    let line_width = line_rect.width();
     if !matches!(shown, TicketShown::Nothing) {
         let key = caps_galley(ui.painter(), TICKET_KEY, ink_muted());
         let key_top = line_rect.center().y - key.size().y / 2.0;
@@ -78,6 +90,18 @@ pub(super) fn draw_lobby_bar(ui: &mut Ui, launcher: &mut NierLauncher, forms: &m
                     body_font(),
                 );
             });
+            if let Some(invite_rect) = invite_rect {
+                ui.scope_builder(UiBuilder::new().max_rect(invite_rect), |ui| {
+                    copy_line(
+                        ui,
+                        INVITE_COPY_SALT,
+                        INVITE_LINE_LABEL,
+                        &invite_link(launcher.profile.game_id, &ticket),
+                        invite_rect.width(),
+                        body_font(),
+                    );
+                });
+            }
         }
         TicketShown::Nothing => {}
     }
@@ -134,6 +158,26 @@ fn ticket_line_rect(bar: Rect, actions_left: f32) -> Rect {
     )
 }
 
+fn copy_line_rects(bar: Rect, actions_left: f32) -> (Rect, Option<Rect>) {
+    let whole = ticket_line_rect(bar, actions_left);
+    let room_right = actions_left - REASON_GAP_PX;
+    let invite_width = INVITE_LINE_WIDTH_PX
+        .min(room_right - whole.left() - TICKET_LINE_SHARED_MIN_WIDTH_PX - TICKET_TO_INVITE_PX);
+    if invite_width < INVITE_LINE_MIN_WIDTH_PX {
+        return (whole, None);
+    }
+    let ticket_width =
+        (room_right - whole.left() - TICKET_TO_INVITE_PX - invite_width).min(TICKET_LINE_WIDTH_PX);
+    let invite_left = whole.left() + ticket_width + TICKET_TO_INVITE_PX;
+    (
+        Rect::from_min_size(whole.min, vec2(ticket_width, TICKET_LINE_HEIGHT_PX)),
+        Some(Rect::from_min_size(
+            pos2(invite_left, whole.top()),
+            vec2(invite_width, TICKET_LINE_HEIGHT_PX),
+        )),
+    )
+}
+
 fn reason_slot(bar: Rect, actions_left: f32) -> Rect {
     let actions = actions_rect(bar);
     Rect::from_min_max(
@@ -169,25 +213,18 @@ fn draw_actions(
 ) -> f32 {
     let last = match state {
         NetState::Idle | NetState::Failed(_) => return ui.max_rect().right(),
-        NetState::Joining | NetState::Hosting { .. } => {
-            let joining = matches!(state, NetState::Joining);
-            let start = start_button(joining, false);
+        NetState::Joining => {
+            let start = start_button(true, false);
             command_button(ui, start.label(), command_size(start), true, false);
-            let label = if matches!(state, NetState::Joining) {
-                LEAVE_LABEL
-            } else {
-                CLOSE_LOBBY_LABEL
-            };
-            let leave = plain_button(ui, label, true);
+            let leave = plain_button(ui, LEAVE_LABEL, true);
             if leave.clicked() {
-                launcher.before_leaving(&*forms.net);
-                forms.leave();
-                launcher.session.lobby_started = false;
-                launcher.screen = Screen::Home;
+                launcher.leave_lobby(forms);
             }
             leave
         }
-        NetState::Connected { .. } => draw_connected_actions(ui, launcher, forms),
+        NetState::Hosting { .. } | NetState::Connected { .. } => {
+            draw_connected_actions(ui, launcher, forms)
+        }
     };
     last.rect.left()
 }
@@ -246,10 +283,7 @@ fn draw_connected_actions(
     };
     let leave = plain_button(ui, label, true);
     if leave.clicked() {
-        launcher.before_leaving(&*forms.net);
-        forms.leave();
-        launcher.session.lobby_started = false;
-        launcher.screen = Screen::Home;
+        launcher.leave_lobby(forms);
     }
     leave
 }

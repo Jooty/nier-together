@@ -18,6 +18,7 @@ use automata_game::partner::{
 use automata_game::partner_flight::{
     FlightCall, FlightReport, UnitPlacer, UnitPose, flight_report_of,
 };
+use automata_game::talk_follow::held_by_the_talk_only;
 use automata_proto::PlayerState;
 use kindred_hook::diagnostics::log_line;
 use kindred_hook::net::NetThread;
@@ -124,6 +125,10 @@ impl PartnerDriver {
             a_jump_is_pending: crate::travel_driver::jump_is_pending()
                 || link.newest_remote.is_some_and(|remote| remote.jump_pending),
             local_free,
+            local_held_by_talk_only: held_by_the_talk_only(
+                self.local_not_free,
+                crate::net::local_playing_event().is_some(),
+            ),
             host_free: host.is_some_and(|remote| remote.free),
         });
         let flight_stick = host

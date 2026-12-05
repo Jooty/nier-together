@@ -21,6 +21,18 @@ pub(super) fn start_machine(starts_by_data_id: bool, skip_vote: bool, event_paus
     }
 }
 
+pub fn event_pause_holds_the_clock() -> bool {
+    MACHINE
+        .try_lock()
+        .ok()
+        .and_then(|guard| {
+            guard
+                .as_ref()
+                .map(EventMachine::event_pause_holds_the_clock)
+        })
+        .unwrap_or(false)
+}
+
 pub fn consult_the_event_machine_on_a_play(id: EventId) -> PlayVerdict {
     try_with_machine(
         |machine| machine.on_play_request(id, net_clock_ms()),

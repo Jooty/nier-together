@@ -9,6 +9,7 @@ use automata_game::story_steps::StoryStepsMode;
 use automata_hook::start_setting::EVENT_PAUSE_TOGETHER_ENV;
 use automata_hook::start_setting::PARTNER_BODY_KEEPS_ITS_SLOT_ENV;
 use automata_hook::start_setting::STORY_STEPS_ENV;
+use automata_hook::start_setting::TALK_PRESSES_FOLLOW_THE_HOST_ENV;
 use automata_hook::start_setting::WATCHED_HERO_FOLLOWS_FLIGHT_ENV;
 use automata_hook::start_setting::{GUEST_WATCHES_THE_OPENING_ENV, WATCHING_ENDS_AT_ENV};
 use automata_hook::start_setting::{SHARED_DEFEAT_ENV, SettingsEnv, choose_game_settings};
@@ -990,4 +991,49 @@ fn event_pause_together_is_on_unless_the_environment_or_the_file_turns_it_off() 
         ..SettingsEnv::default()
     };
     assert!(!choose_game_settings(env_off, None).event_pause_together);
+}
+
+#[test]
+fn a_start_with_nobody_else_is_read_from_the_link_file_and_defaults_to_off() {
+    let default = choose_game_settings(SettingsEnv::default(), None);
+    assert!(!default.started_alone);
+    assert!(!default.log_line.contains("started_alone"));
+    let alone = choose_game_settings(SettingsEnv::default(), Some("started_alone = true\n"));
+    assert!(alone.started_alone);
+    assert!(alone.log_line.contains(", started_alone"));
+    assert!(alone.start_together);
+}
+
+#[test]
+fn talk_presses_follow_the_host_is_on_unless_the_environment_or_the_file_turns_it_off() {
+    assert_eq!(
+        TALK_PRESSES_FOLLOW_THE_HOST_ENV,
+        "NIERTOGETHER_TALK_PRESSES_FOLLOW_THE_HOST"
+    );
+    let default = choose_game_settings(SettingsEnv::default(), None);
+    assert!(default.talk_presses_follow_the_host);
+    assert!(!default.log_line.contains("talk_presses_follow_the_host"));
+    let from_the_file = choose_game_settings(
+        SettingsEnv::default(),
+        Some("talk_presses_follow_the_host = \"off\"\n"),
+    );
+    assert!(!from_the_file.talk_presses_follow_the_host);
+    assert!(
+        from_the_file
+            .log_line
+            .contains(", talk_presses_follow_the_host off")
+    );
+    let env_on = SettingsEnv {
+        talk_presses_follow_the_host: Some("on".to_owned()),
+        ..SettingsEnv::default()
+    };
+    assert!(
+        choose_game_settings(env_on, Some("talk_presses_follow_the_host = \"off\"\n"))
+            .talk_presses_follow_the_host
+    );
+    let env_off = SettingsEnv {
+        talk_presses_follow_the_host: Some("off".to_owned()),
+        ..SettingsEnv::default()
+    };
+    assert!(!choose_game_settings(env_off, None).talk_presses_follow_the_host);
 }

@@ -1,7 +1,7 @@
 use automata_game::exe::ExeVariant;
 use automata_game::save_redirect::SaveRedirectStatus;
 use automata_game::story_jump::{
-    Landing, OPEN_STORY_JUMPS, PressOutcome, menu_label, press_outcome, story_jump_by_id,
+    Landing, OPEN_STORY_JUMPS, PressOutcome, StoryJump, menu_label, press_outcome, story_jump_by_id,
 };
 use automata_game::travel::{GoToPartnerRefusal, JumpRefusal, TravelPoint, TravelView};
 use kindred_hook::menu::{
@@ -10,8 +10,8 @@ use kindred_hook::menu::{
 };
 
 use crate::menu::{
-    DownedHooks, GIVE_UP_FIX_ID, GIVE_UP_FIX_LABEL, GO_TO_PLAYER_FIX_ID_BASE, NOT_DOWN_TEXT,
-    TeleportHooks,
+    DownedHooks, GIVE_UP_FIX_ID, GIVE_UP_FIX_LABEL, GO_TO_PLAYER_FIX_ID_BASE, LOOK_PANEL_ID,
+    LOOK_PANEL_LABEL, NOT_DOWN_TEXT, TeleportHooks,
 };
 use crate::net::link_not_started_status;
 
@@ -33,7 +33,7 @@ pub struct AutomataMenu {
     save_status: fn() -> SaveRedirectStatus,
     start_status: fn() -> String,
     start_index_of_record: fn(usize) -> Option<usize>,
-    ask_session_jump: fn(usize) -> Result<String, String>,
+    ask_session_jump: fn(usize, StoryJump) -> Result<String, String>,
     story_status: fn() -> String,
     partner_body_status: fn() -> String,
     co_op: fn() -> CoOpStatus,
@@ -49,7 +49,7 @@ impl AutomataMenu {
             save_status: || SaveRedirectStatus::NotRedirected,
             start_status: || NO_START_STATUS_TEXT.to_owned(),
             start_index_of_record: |_| None,
-            ask_session_jump: |_| Err(NO_SESSION_JUMP_TEXT.to_owned()),
+            ask_session_jump: |_, _| Err(NO_SESSION_JUMP_TEXT.to_owned()),
             story_status: || NO_STORY_STATUS_TEXT.to_owned(),
             partner_body_status: || NO_PARTNER_BODY_STATUS_TEXT.to_owned(),
             co_op: link_not_started_status,
@@ -88,7 +88,7 @@ impl AutomataMenu {
 
     pub fn with_ask_session_jump(
         mut self,
-        ask_session_jump: fn(usize) -> Result<String, String>,
+        ask_session_jump: fn(usize, StoryJump) -> Result<String, String>,
     ) -> Self {
         self.ask_session_jump = ask_session_jump;
         self
@@ -187,12 +187,16 @@ impl GameMenu for AutomataMenu {
     fn run_story_jump(&self, id: u32) -> Result<String, String> {
         let jump = story_jump_by_id(id).ok_or_else(|| UNKNOWN_STORY_JUMP_TEXT.to_owned())?;
         let start_index = match jump.landing {
-            Landing::ChapterRecord(record) => (self.start_index_of_record)(record),
+            Landing::ChapterRecord(record) | Landing::SubPhaseAfterRecord { record, .. } => {
+                (self.start_index_of_record)(record)
+            }
             Landing::NewGame | Landing::NotReady(_) => None,
         };
         match press_outcome(jump, start_index)? {
             PressOutcome::Said(text) => Ok(text),
-            PressOutcome::SessionJump { start_index } => (self.ask_session_jump)(start_index),
+            PressOutcome::SessionJump { start_index, jump } => {
+                (self.ask_session_jump)(start_index, jump)
+            }
         }
     }
 
@@ -252,7 +256,10 @@ impl GameMenu for AutomataMenu {
     }
 
     fn extra_panels(&self) -> Vec<ExtraPanel> {
-        Vec::new()
+        vec![ExtraPanel {
+            id: LOOK_PANEL_ID,
+            label: LOOK_PANEL_LABEL,
+        }]
     }
 
     fn section_notes(&self, section: SectionKind) -> Vec<MenuNote> {

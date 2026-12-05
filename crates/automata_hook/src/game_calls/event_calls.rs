@@ -1,14 +1,16 @@
 use automata_game::address::{
     EVENT_CURRENT_FRAME_FUNCTION, EVENT_IS_PAUSED_FUNCTION, EVENT_LAST_FRAME_FUNCTION,
     EVENT_LOAD_AND_PLAY_FUNCTION, EVENT_LOAD_FUNCTION, EVENT_RELEASE_FUNCTION,
-    EVENT_SET_PAUSED_FUNCTION, EVENT_SKIP_FUNCTION, EVENT_SLOT_TABLE, GAME_PAUSE_VALUE,
-    GameAddress, PHASE_EVENT_ACTION_VTABLE, UI_BOOKKEEPING_WORD_VALUE,
+    EVENT_SET_PAUSED_FUNCTION, EVENT_SKIP_FUNCTION, EVENT_SLOT_TABLE, GAME_PAUSE_STEP_VALUE,
+    GAME_PAUSE_VALUE, GameAddress, PHASE_EVENT_ACTION_VTABLE, UI_BOOKKEEPING_WORD_VALUE,
 };
 use automata_game::event_follow::{
     EVENT_FLAG_WORD_PLAYING_MASK, EVENT_ID_BYTES, EVENT_SLOT_PLAY_WANTED_BIT, EVENT_SLOT_STRIDE,
     EVENT_SLOT_TABLE_BYTES, EventId, EventProgress, EventSlot, PHASE_EVENT_ACTION_DATA_ID_OFFSET,
     slots_of_table,
 };
+
+use automata_game::watch_pause::WORLD_STOP_BIT;
 
 use crate::game_calls::GameCalls;
 
@@ -21,9 +23,13 @@ type FlagCall = unsafe extern "system" fn() -> i32;
 
 impl GameCalls {
     pub fn event_slots(&self) -> Vec<EventSlot> {
+        self.read_event_slots().unwrap_or_default()
+    }
+
+    pub fn read_event_slots(&self) -> Option<Vec<EventSlot>> {
         self.read_bytes(EVENT_SLOT_TABLE, EVENT_SLOT_TABLE_BYTES)
+            .ok()
             .map(|table| slots_of_table(&table))
-            .unwrap_or_default()
     }
 
     pub fn event_flags_say_playing(&self) -> bool {
@@ -33,6 +39,36 @@ impl GameCalls {
 
     pub fn pause_state(&self) -> Option<i32> {
         self.read_i32(GAME_PAUSE_VALUE).ok()
+    }
+
+    pub fn pause_step(&self) -> Option<i32> {
+        self.read_i32(GAME_PAUSE_STEP_VALUE).ok()
+    }
+
+    pub fn world_stop_word(&self) -> Option<u32> {
+        self.read_u32(UI_BOOKKEEPING_WORD_VALUE).ok()
+    }
+
+    pub fn write_world_stop_bit(&self, set: bool) {
+        let Some(word) = self.world_stop_word() else {
+            return;
+        };
+        let written = if set {
+            word | WORLD_STOP_BIT
+        } else {
+            word & !WORLD_STOP_BIT
+        };
+        let _ = self.write_u32(UI_BOOKKEEPING_WORD_VALUE, written);
+    }
+
+    #[expect(unsafe_code, reason = "calls the event player's pause flag reader")]
+    pub fn event_clock_is_stopped(&self) -> bool {
+        // SAFETY: the address is the event player's pause flag reader of the verified build,
+        // which takes no argument and returns the flag; the caller is the game thread.
+        unsafe {
+            core::mem::transmute::<usize, FlagCall>(self.address_of(EVENT_IS_PAUSED_FUNCTION))()
+                != 0
+        }
     }
 
     pub fn read_event_id_at(&self, address: u64) -> Option<EventId> {

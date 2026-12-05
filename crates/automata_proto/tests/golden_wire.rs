@@ -1,12 +1,19 @@
 use automata_game::character::Character;
 use automata_game::downed::DownedSignal;
-use automata_game::event_follow::EventAskWhat;
+use automata_game::enemies::{EnemyNote, GeneratorAliveSet, GeneratorSpawnsAsk};
+use automata_game::event_follow::{EventAskWhat, EventClockNote};
 use automata_game::exe::ExeVariant;
 use automata_game::mode::STORY_MODE;
 use automata_game::partner::{RecordedStart, RemoteStateIds};
 use automata_game::partner_flight::FlightReport;
+use automata_game::pings::PingNote;
+use automata_game::scene_flags::SceneFlagsPart;
 use automata_game::shared_defeat::{DefeatNote, DefeatWay, RestorePlace};
-use automata_game::story_steps::{StepAnswer, StoryStepAnswer, StoryStepAsk, StoryStepDone};
+use automata_game::signal_replay::SignalPost;
+use automata_game::story_steps::{
+    SetSpawnStart, StepAnswer, StoryStepAnswer, StoryStepAsk, StoryStepDone,
+};
+use automata_game::watch_pause::HostWorldStop;
 use automata_proto::*;
 use kindred_wire::{MemberPing, SessionRules};
 
@@ -176,6 +183,7 @@ fn samples() -> Vec<Message> {
                 starts: 9,
                 target: LeadTarget::HostPlayer,
             }],
+            starts: Vec::new(),
         }),
         Message::Member(Member {
             slot: 1,
@@ -255,7 +263,66 @@ fn samples() -> Vec<Message> {
             paused: true,
         },
         Message::SessionJump(SessionJumpOrder { start_index: 41 }),
+        Message::Look(PlayerLook {
+            outfit_variant: 2,
+            accessory_code: 11,
+            hair_colour: 5,
+            pod_skin: 1,
+            gun_skin: 255,
+        }),
+        Message::LookRule {
+            any_look_allowed: true,
+        },
+        Message::BossWait {
+            slot: 3,
+            waiting: true,
+        },
+        Message::EventClock(EventClockNote {
+            id: event(),
+            seq: 7,
+            sent_ms: 123_456,
+            frame: 1234,
+            paused: false,
+            echo_sent_ms: 123_000,
+            echo_held_ms: 30,
+        }),
+        Message::WorldStop(HostWorldStop {
+            stopped: true,
+            total_ms: 1_500,
+        }),
+        Message::WorldPing(PingNote {
+            phase_id: 0x100,
+            point: [1.5, -2.0, 3.25],
+            target: Some(enemy_placed()),
+        }),
+        Message::GeneratorAliveSet(GeneratorAliveSet {
+            state: GeneratorState {
+                generator: 0x33,
+                phase: GeneratorPhase::Spawning,
+                spawned: 5,
+                counts: None,
+            },
+            alive: vec![3, 4, 5],
+        }),
+        Message::GeneratorSpawnsAsk(GeneratorSpawnsAsk {
+            generator: 0x33,
+            serials: vec![4],
+        }),
+        Message::SceneFlags(SceneFlagsPart {
+            round: 7,
+            part: 1,
+            parts: 3,
+            names: vec!["q010_DONE".to_owned(), "Route/A".to_owned()],
+        }),
+        Message::EnemyNote(EnemyNote::SpawnStart(SetSpawnStart { action: 0x33 })),
+        Message::SignalPost(SignalPost {
+            sender: 5,
+            hash: 7,
+            value: -1,
+        }),
         Message::LobbySave(kindred_wire::LobbySave { save: Some(3) }),
+        Message::TalkAdvance { count: 3 },
+        Message::BossVolley { id: enemy_placed() },
     ]
 }
 
@@ -273,7 +340,7 @@ fn golden_lines() -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn the_protocol_number_is_pinned_here_and_nowhere_else() {
-    assert_eq!(PROTOCOL_VERSION, 1037);
+    assert_eq!(PROTOCOL_VERSION, 1044);
 }
 
 #[test]

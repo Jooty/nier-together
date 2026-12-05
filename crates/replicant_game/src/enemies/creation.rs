@@ -15,12 +15,17 @@ impl CreationWatch {
         Self::default()
     }
 
-    pub fn due(&mut self, now_ms: u64, missing: &[EnemyId]) -> Vec<EnemyId> {
+    pub fn due(
+        &mut self,
+        now_ms: u64,
+        missing: &[EnemyId],
+        in_host_led_stretch: bool,
+    ) -> Vec<EnemyId> {
         self.first_missing_ms.retain(|id, _| missing.contains(id));
         let mut due = Vec::new();
         for id in missing {
             let first = *self.first_missing_ms.entry(*id).or_insert(now_ms);
-            if now_ms.saturating_sub(first) >= HOST_SPAWN_COPY_GRACE_MS {
+            if in_host_led_stretch || now_ms.saturating_sub(first) >= HOST_SPAWN_COPY_GRACE_MS {
                 due.push(*id);
             }
         }

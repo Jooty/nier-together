@@ -30,16 +30,20 @@ use crate::budgeted_log::{log_held_back_note, log_owned_within};
 use crate::game_calls::{GameCalls, Vec4};
 use crate::game_hooks::{
     auto_item_use_checks_skipped_on_the_partner_body, clear_autopilot_feed, clear_input_feed,
-    forget_recorded_start, hits_kept_off_the_partner_body, hold_body, install_camera_guard,
-    install_engine_partner_choice, install_focus_pass, install_input_feed,
+    forget_recorded_start, hits_kept_off_the_partner_body, hold_body, hub_ring_now,
+    install_camera_guard, install_dash_effect_probe, install_engine_partner_choice,
+    install_focus_pass, install_hub_ring_watch, install_input_feed, install_kill_area_guard,
     install_object_read_wait_guard, install_own_input_guard, install_own_item_use_hold,
-    install_pad_press, install_partner_harm_guard, install_partner_walk_guards, install_pod_aim,
+    install_partner_harm_guard, install_partner_walk_guards, install_pod_aim,
     install_start_recorder, object_read_waits_refused, recorded_pod_aim, recorded_start,
     release_body, set_autopilot_feed, set_input_feed, set_partner_pod_aim,
     set_partner_the_engine_should_make, set_session_linked,
 };
-use crate::guest_watches_driver::watch_role_now;
-use crate::net::{AutomataNet, SessionModeExt, handle, local_story_place, start_link};
+use crate::guest_watches_driver::{watch_role_now, world_is_frozen_with_the_host};
+use crate::net::{
+    AutomataNet, SessionModeExt, handle, local_story_place, set_local_hub_ring, start_link,
+    turned_by_the_local_ring,
+};
 use crate::partner_driver::body_drive::{BodyDrive, teleport_without_the_player_flag};
 use crate::partner_driver::downed_watch::{DownedDriver, DownedLink, pose_handler_is_trusted};
 use crate::partner_driver::driver_state::{
@@ -92,6 +96,8 @@ fn release_the_slot_body_from_the_guards(guarded: &mut Option<u32>) {
 impl PartnerDriver {
     fn tick(&mut self, net: &NetThread<AutomataNet>) {
         let now_ms = self.started.elapsed().as_millis() as u64;
+        let ring = hub_ring_now();
+        set_local_hub_ring(ring);
         let link = net.update(|shared| {
             let companion = shared.companion_player();
             let newest = companion.and_then(|player| player.latest.as_ref());
@@ -102,10 +108,10 @@ impl PartnerDriver {
                 partner_heard: companion.is_some_and(|player| player.watch.heard),
                 newest_state_age_ms: newest.map(|remote| remote.age().as_millis() as u64),
                 partner_slot: companion.map(|player| player.slot),
-                newest_remote: newest.map(|remote| remote.state),
+                newest_remote: newest.map(|remote| turned_by_the_local_ring(remote.state, ring)),
                 fresh_remote: newest
                     .filter(|remote| remote.age() <= Duration::from_millis(REMOTE_STATE_STALE_MS))
-                    .map(|remote| remote.state),
+                    .map(|remote| turned_by_the_local_ring(remote.state, ring)),
             }
         });
         set_session_linked(link.connected);
@@ -355,7 +361,8 @@ impl PartnerDriver {
                         .map(|snapshot| BodySnapshot {
                             free: local_free,
                             phase_id: self.local_phase_id,
-                            paused: self.calls.read_game_is_paused(),
+                            paused: self.calls.read_game_is_paused()
+                                || world_is_frozen_with_the_host(),
                             jump_pending: crate::travel_driver::jump_is_pending(),
                             pod_aim: recorded_pod_aim(),
                             downed: self.downed.rules.signal(self.downed.on),
@@ -1060,7 +1067,6 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
     let calls = GameCalls::new(build, variant);
     start_link(port, variant, settings.partner);
     install_focus_pass(calls);
-    install_pad_press(calls);
     install_partner_walk_guards(calls);
     let spawn_is_guarded = install_object_read_wait_guard(calls);
     crate::extra_bodies::install(calls, spawn_is_guarded);
@@ -1068,9 +1074,12 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
     let camera_is_kept = install_camera_guard(calls);
     let pod_aim_is_carried = install_pod_aim(calls);
     let starts_are_recorded = install_start_recorder(calls);
+    install_dash_effect_probe(calls);
     let feed = install_input_feed(calls, variant, settings.partner_drive);
     let own_input_is_kept = install_own_input_guard(calls, variant);
     let harm_is_kept_off = install_partner_harm_guard(calls);
+    let kill_areas_are_kept_off = install_kill_area_guard(calls);
+    let hub_ring_is_watched = install_hub_ring_watch(calls);
     let own_item_use_is_held = install_own_item_use_hold(calls, variant);
     let pose_is_trusted = pose_handler_is_trusted(calls, variant);
     let downed_is_on =
@@ -1086,7 +1095,7 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
         PartnerDrive::State
     };
     log_line(&format!(
-        "partner: the partner body is driven by {} (the setting says {}; every step of it is a guess until it has run); speed and facing fed: {}, the hero's own animation starts recorded: {starts_are_recorded}, camera kept from the partner body: {camera_is_kept}, local keyboard and mouse kept from the partner body: {own_input_is_kept}, pod aim sent and given to the partner's pod shot: {pod_aim_is_carried}, this game's hits kept off the partner body's health: {harm_is_kept_off}",
+        "partner: the partner body is driven by {} (the setting says {}; every step of it is a guess until it has run); speed and facing fed: {}, the hero's own animation starts recorded: {starts_are_recorded}, camera kept from the partner body: {camera_is_kept}, local keyboard and mouse kept from the partner body: {own_input_is_kept}, pod aim sent and given to the partner's pod shot: {pod_aim_is_carried}, this game's hits kept off the partner body's health: {harm_is_kept_off}, kill areas kept off the partner body: {kill_areas_are_kept_off}, partner positions follow the hub ring's turn: {hub_ring_is_watched}",
         drive.label(),
         settings.partner_drive.label(),
         feed.stick

@@ -2,9 +2,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui::Context;
+use kindred_launcher_core::plain_error::PlainError;
 use nt_launcher_core::{ConsoleClock, ConsoleTask};
 
 use crate::app::{ConsoleRun, EndedLobby, JoinDialog, LobbyFailure, Tab, Task};
+use crate::join_link::JoinLink;
 use crate::net::{LauncherNet, NetError, NetState, SessionOptions};
 
 pub struct NetForms {
@@ -50,16 +52,17 @@ impl NetForms {
         }
     }
 
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self) -> Vec<String> {
+        let mut failures = Vec::new();
         if let Some(result) = self.host_task.as_ref().and_then(Task::try_take) {
             self.host_task = None;
-            self.host_result = Some(result);
+            self.host_result = Some(plain_net_result("start hosting", result, &mut failures));
             // The network answers in order, so the session asked to close before this host is gone.
             self.closing = false;
         }
         if let Some(result) = self.join_task.as_ref().and_then(Task::try_take) {
             self.join_task = None;
-            self.join_result = Some(result);
+            self.join_result = Some(plain_net_result("join the game", result, &mut failures));
             self.closing = false;
         }
         if self.closing
@@ -75,6 +78,7 @@ impl NetForms {
             self.abandoned = false;
             self.give_up();
         }
+        failures
     }
 
     /// Whether a session this launcher asked to close may still report itself open: the network can take
@@ -103,6 +107,15 @@ impl NetForms {
             task: ConsoleTask::Hosting,
             clock: ConsoleClock::new(now_ms),
             started_at,
+        });
+    }
+
+    pub fn offer_join_link(&mut self, link: &JoinLink) {
+        self.join_ticket = link.ticket.clone();
+        self.join_dialog = Some(JoinDialog {
+            from_link: true,
+            game_id: link.game_id,
+            ..JoinDialog::default()
         });
     }
 
@@ -145,5 +158,20 @@ impl NetForms {
         self.closing = true;
         self.host_result = None;
         self.join_result = None;
+    }
+}
+
+fn plain_net_result<T>(
+    what: &str,
+    result: Result<T, NetError>,
+    details: &mut Vec<String>,
+) -> Result<T, NetError> {
+    match result {
+        Err(NetError::Failed(text)) => {
+            let plain = PlainError::from_text(what, &text);
+            details.push(plain.detail);
+            Err(NetError::Failed(plain.player))
+        }
+        other => other,
     }
 }

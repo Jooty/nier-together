@@ -261,6 +261,12 @@ impl GameCalls {
         self.read_enemy(id, handle, None)
     }
 
+    /// An enemy no layout entry or generator names, by the fallback id its copy pair gave it.
+    /// Reads only.
+    pub fn read_unnamed_enemy(&self, id: EnemyId, handle: u32) -> Option<EnemyReading> {
+        self.read_enemy(id, handle, None)
+    }
+
     fn read_enemy(&self, id: EnemyId, handle: u32, entry_id: Option<u32>) -> Option<EnemyReading> {
         let body = self.body_of_handle(handle)?;
         let at = body as u64;

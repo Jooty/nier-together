@@ -1,11 +1,16 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use automata_game::enemies::{
     EnemyId, EnemySpawn, GENERATORS_ARE_READ_EVERY_MS, GeneratorState, LiveGenerators,
     SPAWN_WITHOUT_A_GENERATOR_IS_MADE_WITHIN_METRES, SPAWN_WITHOUT_A_GENERATOR_WAITS_MS,
     generators_with_a_shared_id, leave_test_rule,
 };
-use automata_game::enemies::{GeneratorCountReading, GeneratorHeader, GeneratorRunCounts};
+use automata_game::enemies::{
+    GeneratorAliveSet, GeneratorCountReading, GeneratorHeader, GeneratorRunCounts,
+    GeneratorSpawnsAsk, RepairGate, host_answers_a_spawns_ask_line,
+};
+use automata_game::load_gate::PARTNER_LOAD_SIGNAL_STALE_MS;
 use automata_game::save_redirect::SaveRole;
 use automata_game::start::route_flag_hash_held;
 use automata_proto::Message;
@@ -21,7 +26,8 @@ use crate::game_hooks::{
     set_generators_left_to_the_game, set_guest_generators_held, set_leave_test_rule,
     take_observed_spawns, with_guest_generators,
 };
-use crate::net::{AutomataNet, local_in_play};
+use crate::guest_watches_driver::world_is_frozen_with_the_host;
+use crate::net::{AutomataNet, local_in_play, local_playing_event};
 
 impl EnemiesDriver {
     /// Tells or follows the generators' spawns and returns the generators' enemies that have an
@@ -78,6 +84,7 @@ impl EnemiesDriver {
                 }
                 if self.generators_are_held {
                     self.make_the_spawns_without_a_generator_here(now_ms);
+                    self.repair_the_generators(net, now_ms, connected);
                 }
                 self.release_the_enemy_reads_no_longer_needed();
                 self.read_the_enemies_made_from_the_hosts_spawns(now_ms)
@@ -98,6 +105,7 @@ impl EnemiesDriver {
                 self.live_generators_assembly.forget();
                 self.generator_set_comparison.forget();
                 self.generator_counts.forget();
+                self.generator_repair.forget();
                 self.remove_the_enemies_made_without_a_generator();
                 with_guest_generators(|guest| guest.forget());
                 self.spawns_waiting_without_a_generator_since_ms.clear();
@@ -105,7 +113,9 @@ impl EnemiesDriver {
         }
     }
 
-    pub(super) fn hear_spawn(&mut self, spawn: EnemySpawn) {
+    pub(super) fn hear_spawn(&mut self, spawn: EnemySpawn, now_ms: u64) {
+        self.generator_repair
+            .note_spawn_or_death(spawn.generator, now_ms);
         let lines = with_guest_generators(|guest| guest.hear_spawn(spawn)).unwrap_or_default();
         for line in lines {
             self.log_spawn_line(line);
@@ -118,10 +128,11 @@ impl EnemiesDriver {
         }
     }
 
-    pub(super) fn hear_defeat_of_a_spawn(&mut self, id: EnemyId) {
-        if !id.is_generated() {
+    pub(super) fn hear_defeat_of_a_spawn(&mut self, id: EnemyId, now_ms: u64) {
+        let EnemyId::Generated { generator, .. } = id else {
             return;
-        }
+        };
+        self.generator_repair.note_spawn_or_death(generator, now_ms);
         if let Some(line) = with_guest_generators(|guest| guest.hear_gone(id, true)).flatten() {
             self.log_spawn_line(line);
         }
@@ -147,6 +158,9 @@ impl EnemiesDriver {
     }
 
     pub(super) fn hear_gone(&mut self, id: EnemyId, now_ms: u64) {
+        if let EnemyId::Generated { generator, .. } = id {
+            self.generator_repair.note_spawn_or_death(generator, now_ms);
+        }
         let defeated = self.defeats.holds(id);
         self.log_spawn_line(format!(
             "enemies: the host says {} is gone from its game ({})",
@@ -172,6 +186,75 @@ impl EnemiesDriver {
             states.len(),
             first_states_named(states)
         ));
+    }
+
+    /// The host's word on one generator: its run counts are taken at once, its alive set is
+    /// matched by the next repair.
+    pub(super) fn hear_alive_set(&mut self, set: GeneratorAliveSet, now_ms: u64) {
+        with_guest_generators(|guest| guest.hear_states(&[set.state]));
+        self.generator_repair.hear_alive_set(now_ms, set);
+    }
+
+    pub(super) fn answer_a_spawns_ask(
+        &mut self,
+        net: &NetThread<AutomataNet>,
+        ask: &GeneratorSpawnsAsk,
+    ) {
+        let spawns = self.host_spawns.spawns_asked(ask);
+        for spawn in &spawns {
+            net.send_relayed(Message::EnemySpawned(*spawn));
+        }
+        let told_again: Vec<u32> = spawns.iter().map(|spawn| spawn.serial).collect();
+        log_line(&host_answers_a_spawns_ask_line(ask, &told_again));
+    }
+
+    fn repair_the_generators(
+        &mut self,
+        net: &NetThread<AutomataNet>,
+        now_ms: u64,
+        connected: bool,
+    ) {
+        if !connected {
+            return;
+        }
+        let gate = self.repair_gate(net);
+        let repair = &mut self.generator_repair;
+        let steps = with_guest_generators(|guest| repair.repairs_due(now_ms, guest, gate))
+            .unwrap_or_default();
+        for step in steps {
+            log_line(&step.line);
+            let lines = with_guest_generators(|guest| guest.take_away_extras(&step.extras))
+                .unwrap_or_default();
+            for line in lines {
+                self.log_spawn_line(line);
+            }
+            if let Some(ask) = step.ask {
+                net.send_relayed(Message::GeneratorSpawnsAsk(ask));
+            }
+        }
+    }
+
+    fn repair_gate(&self, net: &NetThread<AutomataNet>) -> RepairGate {
+        let stale_after = Duration::from_millis(PARTNER_LOAD_SIGNAL_STALE_MS);
+        let host = net.update(|shared| {
+            shared.partner_state().map(|latest| {
+                (
+                    latest.received_at.elapsed() <= stale_after && !latest.state.load.without_body,
+                    latest.state.paused,
+                    latest.state.playing_event.is_some(),
+                )
+            })
+        });
+        let (host_in_play, host_paused, host_in_an_event) = host.unwrap_or((false, false, false));
+        RepairGate {
+            here_in_play: local_in_play(),
+            here_paused_or_frozen: self.calls.read_game_is_paused()
+                || world_is_frozen_with_the_host(),
+            here_in_an_event: local_playing_event().is_some(),
+            host_in_play,
+            host_paused,
+            host_in_an_event,
+        }
     }
 
     fn read_generators(&mut self, now_ms: u64) -> bool {
@@ -327,6 +410,9 @@ impl EnemiesDriver {
                 first_states_named(&states.states)
             ));
             net.send_relayed(Message::GeneratorStates(states));
+        }
+        for set in self.host_spawns.alive_sets_to_tell(&self.generator_states) {
+            net.send_relayed(Message::GeneratorAliveSet(set));
         }
     }
 

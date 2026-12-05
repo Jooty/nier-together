@@ -14,6 +14,7 @@ path = "tests/all.rs"
 kindred_hook = { workspace = true }
 kindred_wire = { workspace = true }
 serde = { workspace = true }
+toml = { workspace = true, features = ["display"] }
 
 [lints]
 workspace = true

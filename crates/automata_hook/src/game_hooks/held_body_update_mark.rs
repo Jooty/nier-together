@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 static HELD_BODY_UPDATES_RUNNING: AtomicU32 = AtomicU32::new(0);
 
-/// Runs `update` marked as a held body's update; game thread only.
+/// Runs `update` marked as a held body's update; the count is process-wide and any thread may add to it.
 pub fn while_a_held_body_update_runs<T>(update: impl FnOnce() -> T) -> T {
     HELD_BODY_UPDATES_RUNNING.fetch_add(1, Ordering::Relaxed);
     let result = update();

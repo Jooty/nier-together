@@ -1,6 +1,6 @@
 use std::panic;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use automata_game::address::HERO_MODEL_ID_VALUE;
 use automata_game::character::Character;
@@ -14,21 +14,26 @@ use automata_game::guest_watches::{
 use automata_game::load_gate::StoryPlace;
 use automata_game::partner::BODY_MODEL_ID_OFFSET;
 use automata_game::save_redirect::SaveRole;
+use automata_game::story_follow::PendingTolerance;
 use automata_game::travel::JumpRole;
-use automata_game::watch_pause::{WatchPause, WatchPauseReadings};
-use automata_proto::PlayerState;
+use automata_game::watch_pause::{
+    HostStopHeard, HostWorldStop, PauseSounds, RequestGlance, WORLD_STOP_BIT, WatchFreeze,
+    WatchFreezeReadings, WatchFreezeStep, WorldStopTold, detach_touches_the_game,
+    host_world_is_stopped, pause_timer_probe_line, world_stop_goes_to_the_partner,
+    world_stop_is_told, world_stop_told_line,
+};
+use automata_proto::{Message, PlayerState};
 use kindred_hook::build_gate::VerifiedBuild;
 use kindred_hook::diagnostics::log_line;
 use kindred_hook::net::net_clock_ms;
 
-use crate::event_follow_driver::set_host_pause_note_due;
+use crate::event_follow_driver::{event_pause_holds_the_clock, set_host_pause_note_due};
 use crate::game_calls::GameCalls;
-use crate::game_hooks::{press_back_on_the_pad, set_paused_with_the_host};
 use crate::net::{
     SessionModeExt, current_session_mode, handle, local_playing_event, local_story_place,
     set_local_watching,
 };
-use crate::start_driver::link_reading;
+use crate::start_driver::{LinkReading, link_reading};
 use crate::start_setting::GameSettings;
 
 static CONTEXT: Mutex<Option<WatchContext>> = Mutex::new(None);
@@ -38,14 +43,20 @@ static OWN_HITS_KEPT_BACK_LOGGED: AtomicBool = AtomicBool::new(false);
 static OWN_PICKUPS_KEPT_BACK: AtomicUsize = AtomicUsize::new(0);
 static OWN_PICKUPS_KEPT_BACK_LOGGED: AtomicBool = AtomicBool::new(false);
 static BUSY_AT_A_FULL_REQUEST_LOGGED: AtomicBool = AtomicBool::new(false);
+static WORLD_FROZEN_WITH_THE_HOST: AtomicBool = AtomicBool::new(false);
 
 struct WatchContext {
     calls: GameCalls,
     own: Character,
     host_setting: Character,
+    watching_setting_on: bool,
     is_the_guest_in_a_session: bool,
     machine: GuestWatch,
-    pause: WatchPause,
+    freeze: WatchFreeze,
+    pending_tolerance: PendingTolerance,
+    world_stop_told: WorldStopTold,
+    host_stop_heard: HostStopHeard,
+    host_stop: Option<HostWorldStop>,
     host_watched_logged: Option<bool>,
     host_defeat_flow_seen: bool,
     host_defeat_seen_by_the_guest: bool,
@@ -54,7 +65,7 @@ struct WatchContext {
 struct HostView {
     character: Option<Character>,
     newest: Option<PlayerState>,
-    paused: Option<(bool, u64)>,
+    state_age_ms: Option<u64>,
 }
 
 impl WatchContext {
@@ -64,7 +75,7 @@ impl WatchContext {
         let now_ms = net_clock_ms();
         let readings = WatchReadings {
             now_ms,
-            applies: guest_watch_applies(true, link.role, link.partner_present),
+            applies: guest_watch_applies(self.watching_setting_on, link.role, link.partner_present),
             place: local_story_place(),
             in_play: self.calls.read_free().in_play,
             hero: self.hero_character(),
@@ -76,7 +87,7 @@ impl WatchContext {
         }
         set_local_watching(step.watching);
         let host_watched = host_is_watched(
-            true,
+            self.watching_setting_on,
             link.role,
             host.newest.is_some_and(|state| state.watching),
         );
@@ -90,30 +101,149 @@ impl WatchContext {
         WATCH_ROLE_NOW.store(role.as_number(), Ordering::Relaxed);
         self.note_the_host_side(link.role, host_watched);
         self.note_a_host_defeat(role, host.newest);
-        self.pause_with_the_host(now_ms, role, host.paused);
+        self.stop_the_world_with_the_partner(now_ms, role, host.state_age_ms, &link);
     }
 
-    fn pause_with_the_host(
+    fn stop_the_world_with_the_partner(
         &mut self,
         now_ms: u64,
         role: WatchRole,
-        host_paused: Option<(bool, u64)>,
+        partner_state_age_ms: Option<u64>,
+        link: &LinkReading,
     ) {
-        let step = self.pause.step(&WatchPauseReadings {
+        let linked = world_stop_goes_to_the_partner(link.role, link.partner_present);
+        self.tell_the_world_stop(linked, now_ms);
+        self.hear_the_world_stop(linked);
+        let readings = self.freeze_readings(
             now_ms,
-            watches: role == WatchRole::Watches,
-            host_paused,
+            linked,
+            role == WatchRole::Watches,
+            partner_state_age_ms,
+            false,
+        );
+        let step = self.freeze.step(&readings);
+        self.act_on(&step);
+        WORLD_FROZEN_WITH_THE_HOST.store(self.freeze.is_frozen(), Ordering::Relaxed);
+        set_host_pause_note_due(step.note);
+    }
+
+    fn freeze_readings(
+        &mut self,
+        now_ms: u64,
+        partner_is_linked: bool,
+        watches: bool,
+        partner_state_age_ms: Option<u64>,
+        a_load_is_asked: bool,
+    ) -> WatchFreezeReadings {
+        let readiness = self.calls.request_readiness();
+        let mut tolerance_logs = Vec::new();
+        let load_is_pending =
+            self.pending_tolerance
+                .a_load_is_pending(&readiness, now_ms, &mut tolerance_logs);
+        for line in &tolerance_logs {
+            log_line(line);
+        }
+        let calls = &self.calls;
+        let word = calls.world_stop_word();
+        WatchFreezeReadings {
+            now_ms,
+            partner_is_linked,
+            watches,
+            host_stop: self.host_stop,
+            host_state_age_ms: partner_state_age_ms,
             a_cutscene_plays_here: local_playing_event().is_some(),
-            own_menu_open: self.calls.read_game_is_paused(),
-        });
+            event_pause_holds_the_clock: event_pause_holds_the_clock(),
+            in_play: calls.read_free().in_play,
+            a_load_is_asked: a_load_is_asked || load_is_pending,
+            request: RequestGlance::of(&readiness),
+            own_pause_state: calls.pause_state(),
+            bit_is_set: word.is_some_and(|word| word & WORLD_STOP_BIT != 0),
+            clock_is_stopped: calls.event_clock_is_stopped(),
+        }
+    }
+
+    fn act_on(&self, step: &WatchFreezeStep) {
         for line in &step.logs {
             log_line(line);
         }
-        set_paused_with_the_host(step.hold);
-        if step.press_back && !press_back_on_the_pad() {
-            log_line("watch: the back press cannot be sent, the pad press hook is not in place");
+        if let Some(set) = step.write_bit {
+            self.calls.write_world_stop_bit(set);
         }
-        set_host_pause_note_due(step.note);
+        if let Some(stopped) = step.stop_clock {
+            self.calls.set_event_clock_paused(stopped);
+        }
+        if let Some(sounds) = step.pause_sounds {
+            self.calls.post_pause_sounds(sounds);
+            let edge = match sounds {
+                PauseSounds::In => "the freeze starts",
+                PauseSounds::Out => "the freeze ends",
+            };
+            log_line(&pause_timer_probe_line(
+                edge,
+                self.calls.time_group_scales(),
+            ));
+        }
+    }
+
+    fn tell_the_world_stop(&mut self, linked: bool, now_ms: u64) {
+        let calls = &self.calls;
+        let stopped = world_stop_is_told(
+            host_world_is_stopped(
+                calls.world_stop_word(),
+                calls.pause_state(),
+                calls.pause_step(),
+            ),
+            local_playing_event().is_some(),
+        );
+        let Some(told) = self.world_stop_told.step(linked, stopped, now_ms) else {
+            return;
+        };
+        log_line(&world_stop_told_line(told.stopped, told.total_ms));
+        let edge = if told.stopped {
+            "this copy's world stop starts"
+        } else {
+            "this copy's world stop ends"
+        };
+        log_line(&pause_timer_probe_line(edge, calls.time_group_scales()));
+        if let Some(net) = handle() {
+            net.send_relayed(Message::WorldStop(told));
+        }
+    }
+
+    fn hear_the_world_stop(&mut self, linked: bool) {
+        let heard: Vec<HostWorldStop> = handle()
+            .map(|net| net.take_relayed(|message| matches!(message, Message::WorldStop(_))))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::WorldStop(stop) => Some(stop),
+                _ => None,
+            })
+            .collect();
+        if let Some(line) = self
+            .host_stop_heard
+            .hearing_line(linked, net_clock_ms(), &heard)
+        {
+            log_line(&line);
+        }
+        self.host_stop = self.host_stop_heard.step(linked, &heard);
+    }
+
+    fn release_for_a_load(&mut self) {
+        let readings = self.freeze_readings(net_clock_ms(), true, true, Some(0), true);
+        let step = self.freeze.step(&readings);
+        self.act_on(&step);
+        WORLD_FROZEN_WITH_THE_HOST.store(false, Ordering::Relaxed);
+    }
+
+    fn release_everything(&mut self, on_the_game_thread: bool) {
+        let mut step = self.freeze.detach();
+        if !on_the_game_thread {
+            // DllMain runs on a loader thread under the loader lock: no call into the sound layer.
+            step.pause_sounds = None;
+        }
+        self.act_on(&step);
+        WORLD_FROZEN_WITH_THE_HOST.store(false, Ordering::Relaxed);
     }
 
     fn host_view(&self) -> HostView {
@@ -126,12 +256,9 @@ impl WatchContext {
                         newest: partner
                             .and_then(|player| player.latest.as_ref())
                             .map(|latest| latest.state),
-                        paused: shared.partner_state().map(|latest| {
-                            (
-                                latest.state.paused,
-                                u64::try_from(latest.received_at.elapsed().as_millis())
-                                    .unwrap_or(u64::MAX),
-                            )
+                        state_age_ms: shared.partner_state().map(|latest| {
+                            u64::try_from(latest.received_at.elapsed().as_millis())
+                                .unwrap_or(u64::MAX)
                         }),
                     }
                 })
@@ -139,7 +266,7 @@ impl WatchContext {
             .unwrap_or(HostView {
                 character: None,
                 newest: None,
-                paused: None,
+                state_age_ms: None,
             })
     }
 
@@ -201,9 +328,6 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
         settings.guest_watches_the_opening,
         &stretch,
     ));
-    if !settings.guest_watches_the_opening {
-        return;
-    }
     let Some(variant) = automata_game::build::variant_of_image_size(build.size_of_image()) else {
         return;
     };
@@ -212,10 +336,15 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
             calls: GameCalls::new(build, variant),
             own: settings.character,
             host_setting: settings.partner,
+            watching_setting_on: settings.guest_watches_the_opening,
             is_the_guest_in_a_session: settings.role == SaveRole::Guest
                 && settings.link_port.is_some(),
             machine: GuestWatch::new(stretch),
-            pause: WatchPause::default(),
+            freeze: WatchFreeze::default(),
+            pending_tolerance: PendingTolerance::default(),
+            world_stop_told: WorldStopTold::default(),
+            host_stop_heard: HostStopHeard::default(),
+            host_stop: None,
             host_watched_logged: None,
             host_defeat_flow_seen: false,
             host_defeat_seen_by_the_guest: false,
@@ -224,7 +353,7 @@ pub fn install(build: VerifiedBuild, settings: &GameSettings) {
 }
 
 pub fn tick() {
-    let _ = panic::catch_unwind(|| {
+    let stepped = panic::catch_unwind(|| {
         let Ok(mut guard) = CONTEXT.try_lock() else {
             return;
         };
@@ -232,6 +361,38 @@ pub fn tick() {
             context.step();
         }
     });
+    if stepped.is_err() {
+        release_after_a_panic();
+    }
+}
+
+fn release_after_a_panic() {
+    let _ = panic::catch_unwind(|| {
+        let mut guard = CONTEXT.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(context) = guard.as_mut() {
+            log_line("pause: the freeze panicked, what it set is released");
+            context.release_everything(true);
+        }
+    });
+}
+
+pub fn release_on_detach(process_is_exiting: bool) {
+    if !detach_touches_the_game(process_is_exiting) {
+        return;
+    }
+    let _ = panic::catch_unwind(|| {
+        let Ok(mut guard) = CONTEXT.try_lock() else {
+            return;
+        };
+        if let Some(context) = guard.as_mut() {
+            context.release_everything(false);
+        }
+    });
+}
+
+/// True while this copy's world is stopped by the partner's pause; game thread only.
+pub fn world_is_frozen_with_the_host() -> bool {
+    WORLD_FROZEN_WITH_THE_HOST.load(Ordering::Relaxed)
 }
 
 /// What watching makes of this copy, as of the last tick; game thread only.
@@ -248,8 +409,9 @@ pub fn character_for_a_start(target: &StoryPlace) -> Option<Character> {
         .host_view()
         .character
         .unwrap_or(context.host_setting);
-    let in_this_session =
-        context.is_the_guest_in_a_session && current_session_mode().story_rules_apply();
+    let in_this_session = context.watching_setting_on
+        && context.is_the_guest_in_a_session
+        && current_session_mode().story_rules_apply();
     hero_written_for_a_start(in_this_session, context.machine.stretch(), target, host)
 }
 
@@ -272,6 +434,7 @@ pub fn before_a_full_request(phase_id: i32, name: &str) {
         return;
     };
     let target = StoryPlace::new(phase_id, name);
+    context.release_for_a_load();
     if context.machine.before_a_full_load(net_clock_ms(), &target) == FullLoadVerdict::HandsBack {
         let written = context
             .calls

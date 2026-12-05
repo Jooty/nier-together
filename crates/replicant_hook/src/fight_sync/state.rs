@@ -56,6 +56,13 @@ pub(crate) fn streamed_in_this_fight(name: &str) -> bool {
         .streamed_in_this_fight(name)
 }
 
+pub(crate) fn host_entry_is_in_the_stream() -> bool {
+    GUEST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .host_entry_in_the_stream()
+}
+
 pub(crate) fn own_call_queued() -> bool {
     let host_queued = HOST
         .lock()

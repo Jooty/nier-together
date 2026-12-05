@@ -1,7 +1,10 @@
 use std::sync::{Mutex, PoisonError};
 
 use replicant_game::fight_sync::{SlotState, script_slot_state};
-use replicant_game::scene_follow::{LocalCut, StaleCutLoad, stale_cut_load};
+use replicant_game::scene_follow::{
+    LocalCut, StaleCutLoad, StaleSceneEnd, StaleSceneStart, stale_cut_load, stale_scene_end,
+    stale_scene_start,
+};
 use replicant_game::script_functions::shows_modal_ui;
 use replicant_game::shared_events::phase_name;
 use replicant_game::story_relay::{
@@ -12,8 +15,8 @@ use replicant_proto::StoryCall;
 
 use crate::build_gate::VerifiedBuild;
 use crate::cutscene_skip::{
-    close_menus_for_modal_entry, event_scene_running, expect_handler_run, forget_handler_run,
-    local_cut,
+    close_menus_for_modal_entry, describe_scene_state, event_scene_running, expect_handler_run,
+    forget_handler_run, local_cut,
 };
 use crate::diagnostics::log_line;
 use crate::game_hooks::{last_native, last_pop};
@@ -107,7 +110,28 @@ pub fn tick_relay_calls(build: &VerifiedBuild) {
         log_long_wait(&wait, &in_flight, fight_call_queued, slot, manager_state);
     }
     if let Some(due) = due {
-        queue_now(build, due, now);
+        let stale = (due.then == RelayPath::SceneFollow)
+            .then(|| {
+                log_line(&format!(
+                    "relay calls: the partner's {} ({:?}) is up at the pop, {}",
+                    due.call.function,
+                    due.then,
+                    describe_scene_state(&local, local_in_scene)
+                ));
+                let ran_since_queued =
+                    crate::cutscene_skip::fired_since(&due.call.function, due.submitted_ms);
+                stale_scene_start(&due.call, &local, local_in_scene)
+                    .map(StaleSceneCall::Start)
+                    .or_else(|| {
+                        stale_scene_end(&due.call, &local, local_in_scene, ran_since_queued)
+                            .map(StaleSceneCall::End)
+                    })
+            })
+            .flatten();
+        match stale {
+            Some(stale) => log_stale_scene_call(&due, stale, now),
+            None => queue_now(build, due, now),
+        }
     }
     let notices = RELAY_CALLS
         .lock()
@@ -145,6 +169,32 @@ fn log_stale_cut_load(
         dropped.call.function,
         dropped.then,
         now.saturating_sub(dropped.submitted_ms)
+    ));
+}
+
+enum StaleSceneCall {
+    Start(StaleSceneStart),
+    End(StaleSceneEnd),
+}
+
+fn log_stale_scene_call(due: &WaitingRelayCall<RelayPath>, stale: StaleSceneCall, now: u64) {
+    let why = match stale {
+        StaleSceneCall::Start(StaleSceneStart::OwnSceneRuns) => "your game plays a scene already",
+        StaleSceneCall::Start(StaleSceneStart::CutNotLoaded) => {
+            "your game has no cut loaded, the engine would end it unplayed"
+        }
+        StaleSceneCall::End(StaleSceneEnd::AlreadyRan) => {
+            "your game ran that end already since it was queued"
+        }
+        StaleSceneCall::End(StaleSceneEnd::LaterSceneRuns) => {
+            "your game plays a later scene, the end would cut it short"
+        }
+    };
+    log_line(&format!(
+        "relay calls: the partner's {} ({:?}) dropped at the pop after {} ms, {why}",
+        due.call.function,
+        due.then,
+        now.saturating_sub(due.submitted_ms)
     ));
 }
 

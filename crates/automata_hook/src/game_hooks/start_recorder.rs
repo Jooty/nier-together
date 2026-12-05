@@ -3,20 +3,25 @@ use core::ptr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use automata_game::address::{PLAYER_BODY_VTABLE, START_ANIMATION_FUNCTION};
+use automata_game::address::{
+    KEYBOARD_AND_MOUSE_INPUT_MODE_VALUE, PLAYER_BODY_VTABLE, START_ANIMATION_FUNCTION,
+};
 use automata_game::defeat::local_game_may_start_on_the_held_body;
 use automata_game::downed::start_is_refused_in_the_downed_pose;
 use automata_game::minute_line_budget::MinuteLineBudget;
 use automata_game::partner::{
-    BODY_HELD_BUTTONS_OFFSET, BODY_INPUT_IGNORE_TIMER_OFFSET, BODY_SPEED_OFFSET, BODY_STATE_OFFSET,
-    OwnDashCut, RecordedStart, START_ANIMATION_FUNCTION_START, STATE_START_VTABLE_OFFSET,
-    code_starts_with, is_a_dash_state, own_dash_cut_line, start_cuts_a_dash,
+    BODY_CONTROLLER_OFFSET, BODY_HELD_BUTTONS_OFFSET, BODY_INPUT_IGNORE_TIMER_OFFSET,
+    BODY_MODEL_ID_OFFSET, BODY_SPEED_OFFSET, BODY_STATE_OFFSET, CONTROLLER_PAD_ENABLE_OFFSET,
+    CONTROLLER_SPEED_OFFSET, OwnDashCut, PartnerDashStart, RecordedStart,
+    START_ANIMATION_FUNCTION_START, STATE_START_VTABLE_OFFSET, SourceEnables, code_starts_with,
+    is_a_dash_state, is_the_dash_state, own_dash_cut_line, start_cuts_a_dash,
 };
 use kindred_hook::diagnostics::log_line;
 use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 
 use crate::budgeted_log::log_within;
 use crate::game_calls::GameCalls;
+use crate::game_hooks::dash_effect_probe::{note_own_dash_start, note_partner_dash_start};
 use crate::game_hooks::held_body_update_mark::a_held_body_update_runs;
 use crate::game_hooks::partner_walk_guards::guarded_slot_body;
 
@@ -134,6 +139,9 @@ extern "system" fn start_animation_detour(
         watch_the_own_dash(body, state);
         record(state, variant, b, c);
     }
+    if is_the_held_body {
+        watch_the_partner_dash(body, state, is_the_hero);
+    }
     if !local_game_may_start_on_the_held_body(state) && is_the_held_body {
         // With the player flag the hold sets, the body's defeat state asks for this game's own
         // defeat flow.
@@ -203,6 +211,26 @@ fn record(state: i32, variant: u32, b: u32, c: u32) {
     }
 }
 
+fn watch_the_partner_dash(body: usize, started: i32, is_the_possessed_body: bool) {
+    let Some(calls) = RECORDER_CALLS.get() else {
+        return;
+    };
+    let Ok(current) = calls.read_i32_at(calls.body_field(body, BODY_STATE_OFFSET)) else {
+        return;
+    };
+    if !is_the_dash_state(started) || is_the_dash_state(current) {
+        return;
+    }
+    note_partner_dash_start(PartnerDashStart {
+        body,
+        is_the_possessed_body,
+        model_id: calls
+            .read_i32_at(calls.body_field(body, BODY_MODEL_ID_OFFSET))
+            .unwrap_or(-1),
+        from_state: current,
+    });
+}
+
 fn watch_the_own_dash(hero: usize, started: i32) {
     let Some(calls) = RECORDER_CALLS.get() else {
         return;
@@ -217,6 +245,7 @@ fn watch_the_own_dash(hero: usize, started: i32) {
     if is_a_dash_state(started) && !is_a_dash_state(current) {
         HELD_BUTTONS_AT_THE_DASH_START.store(held_now, Ordering::Relaxed);
         A_DASH_START_IS_SEEN.store(true, Ordering::Relaxed);
+        note_own_dash_start();
         return;
     }
     if !start_cuts_a_dash(current, started) {
@@ -238,6 +267,14 @@ fn watch_the_own_dash(hero: usize, started: i32) {
                 .then(|| HELD_BUTTONS_AT_THE_DASH_START.load(Ordering::Relaxed)),
             speed: read_float(BODY_SPEED_OFFSET),
             input_ignore_seconds: read_float(BODY_INPUT_IGNORE_TIMER_OFFSET),
+            source_enables: calls
+                .read_u32s_at(
+                    calls.body_field(hero, BODY_CONTROLLER_OFFSET + CONTROLLER_PAD_ENABLE_OFFSET),
+                )
+                .ok()
+                .map(SourceEnables::from_words),
+            stick_length: read_float(BODY_CONTROLLER_OFFSET + CONTROLLER_SPEED_OFFSET),
+            input_mode: calls.read_u32(KEYBOARD_AND_MOUSE_INPUT_MODE_VALUE).ok(),
             inside_a_held_body_update: a_held_body_update_runs(),
             caller_rvas: game_code_on_the_stack(calls),
         };

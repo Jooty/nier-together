@@ -8,6 +8,7 @@ mod book_announce;
 mod book_look;
 mod draw_report;
 mod ghost_book;
+mod hide_reason;
 mod idle_pick;
 mod layer_motion;
 mod motion_follow;
@@ -34,6 +35,7 @@ pub use book_look::{
 };
 pub use draw_report::{ActorDrawReport, distance_between, read_actor_draw_report};
 pub use ghost_book::{GhostBook, SpawnResult};
+pub use hide_reason::{PuppetHideReason, puppet_hide_reason};
 pub use idle_pick::{IDLE_NAME_FALLBACK_PART, idle_index_from_table};
 pub use layer_motion::{
     LayerMotion, MotionEntry, PuppetLayer, motion_entries, motion_entry_for_hash, motion_name,

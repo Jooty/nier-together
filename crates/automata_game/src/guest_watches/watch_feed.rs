@@ -9,6 +9,7 @@ pub struct WatchFeedReadings {
     pub host_phase_id: Option<i32>,
     pub a_jump_is_pending: bool,
     pub local_free: bool,
+    pub local_held_by_talk_only: bool,
     pub host_free: bool,
 }
 
@@ -69,7 +70,9 @@ pub fn watch_feed_refusal(readings: WatchFeedReadings) -> Option<WatchFeedRefusa
     if readings.a_jump_is_pending {
         return Some(WatchFeedRefusal::JumpPending);
     }
-    if !readings.local_free {
+    // The guest's own talk can lag the host's for seconds; holding the hero for it would freeze the
+    // watched walk although the host is free, so only a hold that is more than the talk refuses.
+    if !readings.local_free && !readings.local_held_by_talk_only {
         return Some(WatchFeedRefusal::LocalNotFree);
     }
     if !readings.host_free {

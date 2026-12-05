@@ -162,6 +162,7 @@ impl GameCalls {
     }
 
     pub(super) fn destroy(&self, actor: u64) {
+        super::scene_trace::note_destroy("puppet", actor);
         #[expect(unsafe_code, reason = "calls CActor::Destroy at its verified address")]
         // SAFETY: the RVA starts Destroy (actor, force); the caller checked the actor is still
         // live, so the manager frees it later instead of now (force = 0).

@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::wire::{
     ActorCue, AttackGaugeAsk, AttackGaugeHit, AttackGaugeState, BlockHeld, BlockMoved,
-    BodyPackName, BombBlast, BulletEffectPlay, BulletFlight, CallbackFired, CampaignCard, CartRide,
-    CartRun, ChoiceHover, CombatEvent, ContainerOpened, CutsceneSkipAsk, DesyncDigest,
-    DialogueUpdate, DoorChange, DoorReport, EffectPlay, EffectStop, EndingRecords, EnemyBodyGone,
-    EnemyBulletFlight, EnemyCreation, EnemyDrop, EnemyGone, EnemyHit, EnemyIdList, EnemyKilled,
-    EnemySnapshot, EnemySpawned, EnemyWordDrop, FadeSync, FightCamera, FightCameraAim,
+    BodyPackName, BombBlast, BossHitOnNier, BulletEffectPlay, BulletFlight, CallbackFired,
+    CampaignCard, CartRide, CartRun, ChoiceHover, CombatEvent, ContainerOpened, CutsceneSkipAsk,
+    DesyncDigest, DialogueUpdate, DoorChange, DoorReport, EffectPlay, EffectStop, EndingRecords,
+    EnemyBodyGone, EnemyBulletFlight, EnemyCreation, EnemyDrop, EnemyGone, EnemyHit, EnemyIdList,
+    EnemyKilled, EnemySnapshot, EnemySpawned, EnemyWordDrop, FadeSync, FightCamera, FightCameraAim,
     FightPromptCount, FightRadioWaitEnded, FightRequest, FightRequestAnswer, FightStreamEntry,
     FightTape, FightWindowMark, FollowPhase, GameReadiness, GatherAnswer, GatherForScene,
     GuestWatches, HostDefeatScreen, ItemCounts, ItemPickup, ItemTake, LiftCall, LiftCallAnswer,
@@ -18,12 +18,13 @@ use crate::wire::{
     MAX_PLAYERS, MessageHandlerRan, MusicState, NIER_ENV_PREFIXES, NIER_INVITE_PREFIXES,
     NpcSnapshot, NpcTalk, PROTOCOL_VERSION, PartPickup, PartnerNotice, PausedHits, PlayerHit,
     PlayerSettings, PlayerState, PowerModelEnded, PowerModelMotion, PowerModelState, PrologueLevel,
-    RuleRoomBreak, SceneFollow, ScriptMessage, ScriptRoll, SeatPart, SeatReceipt, SessionOptions,
-    SharedFunctionRan, ShotCue, SideViewState, SkipPromptAnswer, SkipPromptVerdict, SkyAssets,
-    SkyRecordChunk, SkyState, SoundPlay, StoryArrayPart, StoryCall, StoryChanges, StoryDigest,
-    StoryJump, StoryRefused, StoryRequest, StoryWrite, TalkChoice, TalkWindowSize, TeleportHere,
-    TutorialPrompt, VoiceCharacter, WallBroken, WireError, WorldEffectMove, WorldEffectPlay,
-    WorldObjectBroken, WorldObjectMoved,
+    RuleRoomBreak, ScaleUpAnswer, ScaleUpAsk, SceneFollow, ScriptMessage, ScriptRoll, SeatPart,
+    SeatReceipt, SessionOptions, SharedFunctionRan, ShotCue, SideViewState, SkipPromptAnswer,
+    SkipPromptVerdict, SkyAssets, SkyRecordChunk, SkyState, SoundPlay, StoryArrayPart, StoryCall,
+    StoryChanges, StoryDigest, StoryJump, StoryRefused, StoryRequest, StoryWrite, TalkChoice,
+    TalkWindowSize, TeleportHere, TutorialPrompt, VoiceCharacter, WallBroken, WatchedCameraCall,
+    WireError, WorldEffectMove, WorldEffectPlay, WorldObjectBroken, WorldObjectMoved,
+    WorldPingNote,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -158,6 +159,11 @@ pub enum Message {
     ActorCue(ActorCue),
     HostDefeatScreen(HostDefeatScreen),
     SideViewState(SideViewState),
+    WatchedCameraCall(WatchedCameraCall),
+    BossHitOnNier(BossHitOnNier),
+    ScaleUpAsk(ScaleUpAsk),
+    ScaleUpAnswer(ScaleUpAnswer),
+    WorldPing(WorldPingNote),
     LobbySave(LobbySave),
 }
 
@@ -301,6 +307,11 @@ impl Message {
             Message::ActorCue(_) => "ActorCue",
             Message::HostDefeatScreen(_) => "HostDefeatScreen",
             Message::SideViewState(_) => "SideViewState",
+            Message::WatchedCameraCall(_) => "WatchedCameraCall",
+            Message::BossHitOnNier(_) => "BossHitOnNier",
+            Message::ScaleUpAsk(_) => "ScaleUpAsk",
+            Message::ScaleUpAnswer(_) => "ScaleUpAnswer",
+            Message::WorldPing(_) => "WorldPing",
         }
     }
 
@@ -435,6 +446,10 @@ impl Message {
                 | Message::ActorCue(_)
                 | Message::HostDefeatScreen(_)
                 | Message::SideViewState(_)
+                | Message::WatchedCameraCall(_)
+                | Message::BossHitOnNier(_)
+                | Message::ScaleUpAsk(_)
+                | Message::WorldPing(_)
         )
     }
 
@@ -554,6 +569,11 @@ impl Message {
             Message::FightCameraAim(aim) => aim.validate(),
             Message::ShotCue(cue) => cue.validate(),
             Message::ActorCue(cue) => cue.validate(),
+            Message::WatchedCameraCall(call) => call.validate(),
+            Message::BossHitOnNier(hit) => hit.validate(),
+            Message::ScaleUpAsk(ask) => ask.validate(),
+            Message::ScaleUpAnswer(answer) => answer.validate(),
+            Message::WorldPing(note) => note.validate(),
             Message::AttackGaugeAsk(ask) => ask.validate(),
             Message::PartPickup(pickup) => pickup.validate(),
             Message::RuleRoomBreak(rule_break) => rule_break.validate(),

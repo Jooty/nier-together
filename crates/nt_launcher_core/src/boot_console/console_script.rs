@@ -1,4 +1,4 @@
-use kindred_net::{LinkProgress, LookupMeans, PathRoute};
+use kindred_net::{LinkProgress, LookupMeans, PathRoute, RelayChoice};
 use kindred_ui_style::ConsoleStrings;
 use replicant_proto::RejectReason;
 
@@ -358,6 +358,9 @@ pub fn console_events(progress: &[TimedProgress]) -> Vec<ConsoleEvent> {
                 "RELAY ANSWERED",
                 format!("{} IN {} MS", relay.to_uppercase(), after.as_millis()),
             ),
+            LinkProgress::RelayDecided(choice) => {
+                line("HOME RELAY", relay_choice_words(*choice).to_owned());
+            }
             LinkProgress::DirectAddressFound { kind, count } => line(
                 "DIRECT ADDRESS",
                 format!("{count}  {}", kind.words().to_uppercase()),
@@ -435,6 +438,15 @@ fn lookup_words(by: LookupMeans) -> &'static str {
         LookupMeans::LocalNetwork => "LOCAL NETWORK",
         LookupMeans::PublishedRecord => "PUBLISHED RECORD",
         LookupMeans::TicketAddresses => "TICKET ADDRESSES",
+    }
+}
+
+fn relay_choice_words(choice: RelayChoice) -> &'static str {
+    match choice {
+        RelayChoice::OursAnswered { .. } => "OURS, OFFICIAL AS BACKUP",
+        RelayChoice::OursSilent { .. } => "OFFICIAL, OURS SILENT",
+        RelayChoice::OursFailedMidSession { .. } => "OFFICIAL, OURS DOWN",
+        RelayChoice::OursKeptHome => "OURS",
     }
 }
 

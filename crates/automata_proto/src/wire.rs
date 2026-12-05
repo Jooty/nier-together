@@ -5,12 +5,13 @@ mod path_info;
 mod player_state;
 
 pub use automata_game::enemies::{
-    EnemyHit, EnemyHits, EnemyId, EnemyRosterPart, EnemySighting, EnemySpawn, GeneratorPhase,
-    GeneratorState, GeneratorStates, LiveGenerators,
+    EnemyHit, EnemyHits, EnemyId, EnemyNote, EnemyRosterPart, EnemySighting, EnemySpawn,
+    GeneratorPhase, GeneratorState, GeneratorStates, LiveGenerators,
 };
-pub use automata_game::enemy_lead::{EnemyLead, EnemyPose, LeadTarget};
-pub use automata_game::event_follow::{EventAsk, EventAskWhat, EventId};
+pub use automata_game::enemy_lead::{EnemyLead, EnemyPose, LeadTarget, QueuedStart};
+pub use automata_game::event_follow::{EventAsk, EventAskWhat, EventClockNote, EventId};
 pub use automata_game::load_gate::{LoadSignal, StoryPlace};
+pub use automata_game::outfit_look::PlayerLook;
 pub use automata_game::pickups::ItemPickup;
 pub use automata_game::session_jump::SessionJumpOrder;
 pub use automata_game::story_follow::{
@@ -29,7 +30,7 @@ pub use player_state::PlayerState;
 
 use kindred_wire::{EnvPrefixes, InvitePrefixes};
 
-pub const PROTOCOL_VERSION: u16 = 1037;
+pub const PROTOCOL_VERSION: u16 = 1044;
 pub const NIER_ENV_PREFIXES: EnvPrefixes = EnvPrefixes {
     current: "NIERTOGETHER_",
     legacy: "NIER_COOP_",

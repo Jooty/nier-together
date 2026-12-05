@@ -239,7 +239,9 @@ impl Replayer {
         let mut entry = self.pending.remove(&self.next_seq)?;
         while self.is_player_local(&entry.name) || self.is_repeated_end(&entry.name) {
             // The guest's engine fires its own copy of a player-local call; a scene's End that
-            // already ran in this epoch is not run a second time.
+            // already ran in this epoch is not run a second time. The skip moves `next_seq` on,
+            // so the entries after it are released at once and the host's end mark of the
+            // skipped seq (or of a later one) still covers it.
             self.next_seq += 1;
             entry = self.pending.remove(&self.next_seq)?;
         }

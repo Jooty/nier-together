@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use kindred_launcher_core::config::open_config_home;
 use nt_launcher::config::{APP_DIR_NAME, NierSettings};
 use nt_launcher::game_link::{StartChoice, StartSetting};
-use nt_launcher_core::{LauncherScale, REPLICANT};
+use nt_launcher_core::{KeyboardMouseFixes, LauncherScale, REPLICANT};
 
 use crate::scratch::fresh_dir;
 
@@ -34,6 +34,7 @@ fn game_folder_override_survives_a_save_and_load() {
             show_party_frame: true,
             enemy_health_percent: 100,
             enemy_damage_percent: 20,
+            any_look_allowed: true,
             start: StartSetting {
                 choice: StartChoice::Slot,
                 index: 3,
@@ -41,6 +42,11 @@ fn game_folder_override_survives_a_save_and_load() {
                 story_allowed: true,
             },
             character_ids: BTreeMap::from([("made-up".to_owned(), "red".to_owned())]),
+            keyboard_mouse: KeyboardMouseFixes {
+                on: true,
+                asked: true,
+            },
+            open_join_links: false,
         },
     };
     config.save(&path).unwrap();
@@ -144,6 +150,33 @@ fn enemy_difficulty_defaults_to_sixty_and_ten_and_leaves_no_key() {
     let text = config.render();
     assert!(!text.contains("enemy_health_percent"));
     assert!(!text.contains("enemy_damage_percent"));
+}
+
+#[test]
+fn the_any_look_switch_is_off_by_default_and_leaves_no_key() {
+    let config = LauncherConfig::default();
+    assert!(!config.game.session_options().any_look_allowed);
+    assert!(!config.render().contains("any_look_allowed"));
+}
+
+#[test]
+fn the_any_look_switch_is_saved_and_read_back_like_the_other_lobby_rules() {
+    let mut config = LauncherConfig::default();
+    config
+        .game
+        .take_session_options(nt_launcher_core::SessionOptions {
+            any_look_allowed: true,
+            ..nt_launcher_core::SessionOptions::default()
+        });
+    assert!(config.game.session_options().any_look_allowed);
+    let text = config.render();
+    assert!(text.contains("any_look_allowed = true"));
+    assert!(
+        LauncherConfig::parse(&text)
+            .game
+            .session_options()
+            .any_look_allowed
+    );
 }
 
 #[test]
@@ -270,6 +303,7 @@ fn release_format_config() -> LauncherConfig {
             show_party_frame: false,
             enemy_health_percent: 100,
             enemy_damage_percent: 20,
+            any_look_allowed: false,
             start: StartSetting {
                 choice: StartChoice::Slot,
                 index: 3,
@@ -277,6 +311,8 @@ fn release_format_config() -> LauncherConfig {
                 story_allowed: true,
             },
             character_ids: BTreeMap::from([("replicant".to_owned(), "red".to_owned())]),
+            keyboard_mouse: KeyboardMouseFixes::default(),
+            open_join_links: true,
         },
     }
 }

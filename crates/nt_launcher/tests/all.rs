@@ -6,14 +6,32 @@ mod closing_session;
 mod config;
 #[path = "game_link.rs"]
 mod game_link;
+#[path = "join_link_dialog.rs"]
+mod join_link_dialog;
+#[path = "join_link_handoff.rs"]
+mod join_link_handoff;
+#[path = "join_link_parse.rs"]
+mod join_link_parse;
+#[path = "join_link_registry.rs"]
+mod join_link_registry;
+#[path = "keyboard_mouse_offer.rs"]
+mod keyboard_mouse_offer;
+#[path = "late_join.rs"]
+mod late_join;
 #[path = "lobby.rs"]
 mod lobby;
 #[path = "logs.rs"]
 mod logs;
 #[path = "look.rs"]
 mod look;
+#[path = "outfits.rs"]
+mod outfits;
+#[path = "plain_errors.rs"]
+mod plain_errors;
 #[path = "saves.rs"]
 mod saves;
+#[path = "scale_up_late.rs"]
+mod scale_up_late;
 #[path = "scratch/mod.rs"]
 mod scratch;
 #[path = "seat_files.rs"]
@@ -24,6 +42,8 @@ mod seat_round;
 mod seats;
 #[path = "second_copy.rs"]
 mod second_copy;
+#[path = "stale_hook.rs"]
+mod stale_hook;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "two_copies.rs"]

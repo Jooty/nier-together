@@ -3,10 +3,12 @@ use serde::{Deserialize, Serialize};
 /// What names one enemy the same way on both copies. A placed enemy: the id of the entity layouts
 /// list that placed it and the id of its entry there, both from the game's own data files. A
 /// generator's enemy: the generator's action id from the data files and the host's count of its spawns.
+/// An enemy with neither: its object id and the number the host gave it among its enemies of that object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EnemyId {
     Placed { layout: u32, entry: u32 },
     Generated { generator: u32, serial: u32 },
+    Fallback { object_id: u32, serial: u32 },
 }
 
 /// One placed enemy as one copy sees it.
@@ -24,6 +26,9 @@ impl EnemyId {
             Self::Placed { layout, entry } => format!("layout {layout:#X} entry {entry:#X}"),
             Self::Generated { generator, serial } => {
                 format!("generator {generator:#X} spawn {serial}")
+            }
+            Self::Fallback { object_id, serial } => {
+                format!("unnamed object {object_id:#X} number {serial}")
             }
         }
     }

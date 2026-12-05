@@ -31,6 +31,7 @@ pub fn enemy_state(id: EnemyId, sighting: &EnemySighting) -> Option<EnemyState> 
         id,
         position: sighting.position,
         yaw_radians,
+        up: sighting.up,
         motion: sighting.motion.and_then(motion_state),
         hp,
         max_hp,

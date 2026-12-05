@@ -17,11 +17,12 @@ use automata_game::travel::{
 use automata_proto::Message;
 use kindred_hook::build_gate::VerifiedBuild;
 use kindred_hook::diagnostics::log_line;
-use kindred_hook::net::{NetState, net_clock_ms};
+use kindred_hook::net::net_clock_ms;
 
 use crate::extra_bodies::body_of_player;
 use crate::game_calls::{GameCalls, Vec4};
 use crate::game_hooks::expect_travel_scene_request;
+use crate::guest_watches_driver::world_is_frozen_with_the_host;
 use crate::net::{SessionModeExt, handle};
 use crate::partner_driver::held_partner_body;
 use crate::travel_driver::driver_state::{
@@ -132,7 +133,7 @@ impl TravelDriver {
             fast_travel_state: calls.fast_travel_state(),
             fast_travel_step: calls.fast_travel_step(),
             loaded: self.loaded,
-            paused: calls.read_game_is_paused(),
+            paused: calls.read_game_is_paused() || world_is_frozen_with_the_host(),
         }
     }
 
@@ -383,7 +384,7 @@ fn link_role() -> JumpRole {
         net.update(|shared| {
             JumpRole::of_session(
                 shared.session_mode(),
-                shared.state == NetState::Connected,
+                shared.counts_as_connected(),
                 shared.local_slot,
             )
         })

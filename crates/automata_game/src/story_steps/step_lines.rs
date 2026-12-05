@@ -67,10 +67,12 @@ pub(crate) fn mirrored_done_line(
     done: &ObservedDone,
     place: &StoryPlace,
     now_ms: u64,
+    phase_step: Option<i32>,
 ) -> String {
     let by = if done.ours { " (set by this mod)" } else { "" };
+    let step = phase_step.map_or(String::new(), |step| format!(" phase step {step}"));
     format!(
-        "story steps: {} done id {:#010X} class {} ({}) value {} at {} t={now_ms} ms{by}",
+        "story steps: {} done id {:#010X} class {} ({}) value {} at {}{step} t={now_ms} ms{by}",
         role_label(role),
         done.id,
         done.class_name(),
@@ -253,6 +255,16 @@ pub(crate) fn watching_long_wait_line(
 ) -> String {
     format!(
         "story steps: this copy watches and still waits for the host's done of id {id:#010X} ({class}) at {}: {waited_ms} ms so far, no give-up",
+        place.describe()
+    )
+}
+
+pub(crate) fn late_done_applied_line(done: &StoryStepDone, place: &StoryPlace) -> String {
+    format!(
+        "story steps: the host's done {} of id {:#010X} is stamped with the place the host just left ({}), this game is at {}: applied",
+        done.number,
+        done.id,
+        done.place.describe(),
         place.describe()
     )
 }

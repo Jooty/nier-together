@@ -1,3 +1,4 @@
+use automata_game::watch_pause::HostWorldStop;
 use automata_proto::{
     EventAsk, EventAskWhat, EventId, Message, PlayerState, WireError, decode, encode,
 };
@@ -181,4 +182,57 @@ fn the_already_played_answer_comes_after_start_and_skip_and_round_trips() {
     assert_eq!(start.last(), Some(&0));
     assert_eq!(decode(&bytes).expect("decodes"), answer);
     assert_eq!(answer.validate(), Ok(()));
+}
+
+#[test]
+fn event_pauses_and_clock_notes_travel_in_send_order() {
+    let note = automata_proto::EventClockNote {
+        id: an_event(),
+        seq: 1,
+        sent_ms: 1_000,
+        frame: 10,
+        paused: false,
+        echo_sent_ms: 0,
+        echo_held_ms: 0,
+    };
+    let pause = Message::EventPause {
+        id: an_event(),
+        paused: true,
+    };
+    for message in [pause, Message::EventClock(note)] {
+        assert!(message.is_relayed());
+        assert!(!message.is_latest_wins());
+    }
+}
+
+#[test]
+fn a_clock_note_for_an_invalid_event_is_refused() {
+    let note = automata_proto::EventClockNote {
+        id: EventId {
+            kind: 99,
+            id: 1,
+            sub: 0,
+        },
+        seq: 1,
+        sent_ms: 1_000,
+        frame: 0,
+        paused: false,
+        echo_sent_ms: 0,
+        echo_held_ms: 0,
+    };
+    assert!(Message::EventClock(note).validate().is_err());
+}
+
+#[test]
+fn a_world_stop_travels_in_send_order_with_the_event_messages() {
+    for (stopped, stopped_total_ms) in [(true, 0), (false, 1_500), (true, u64::MAX)] {
+        let message = Message::WorldStop(HostWorldStop {
+            stopped,
+            total_ms: stopped_total_ms,
+        });
+        assert!(message.is_relayed());
+        assert!(!message.is_latest_wins());
+        assert_eq!(message.validate(), Ok(()));
+        assert_eq!(decode(&encode(&message).expect("encodes")), Ok(message));
+    }
 }

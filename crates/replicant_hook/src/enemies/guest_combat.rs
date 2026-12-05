@@ -414,7 +414,11 @@ fn apply_removals(combat: &mut CombatState, local: &LocalView<'_>) {
             continue;
         }
         let max_hp = local.calls.hp_of(memory, copy).map(|(_, max_hp)| max_hp);
-        if !host_removal_destroys_copy(max_hp, villager_runs_own_event(memory, copy)) {
+        if !host_removal_destroys_copy(
+            max_hp,
+            villager_runs_own_event(memory, copy),
+            crate::host_led_stretch::guest_watches_a_stretch(),
+        ) {
             release_held(copy);
             log_line(&format!(
                 "combat: host removed {}; your copy (max hp {}) is a story actor, left to your game's own script",

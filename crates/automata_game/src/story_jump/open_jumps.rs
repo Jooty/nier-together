@@ -1,7 +1,22 @@
-use crate::story_jump::{Landing, StoryJump};
+use crate::event_follow::EventId;
+use crate::story_jump::{Landing, StoryJump, SubPhaseTarget};
 
 const NEEDS_STORY_STATE_BETWEEN_RECORDS: &str =
     "needs the story state between two chapter records, not understood yet";
+
+const TUTORIAL_SUB_PHASE: SubPhaseTarget = SubPhaseTarget {
+    name: "00_60_A_RobotM_Pro_Tutorial",
+    opening_event: None,
+};
+
+const ARM_BOSS_SUB_PHASE: SubPhaseTarget = SubPhaseTarget {
+    name: "00_70_A_RobotM_Pro_ArmBoss_1st",
+    opening_event: Some(EventId {
+        kind: 0,
+        id: 0x30,
+        sub: -1,
+    }),
+};
 
 pub const OPEN_STORY_JUMPS: [StoryJump; 14] = [
     jump(10, "Factory, flight start", Landing::NewGame),
@@ -19,12 +34,18 @@ pub const OPEN_STORY_JUMPS: [StoryJump; 14] = [
     jump(
         50,
         "Factory, combat tutorial",
-        Landing::NotReady(NEEDS_STORY_STATE_BETWEEN_RECORDS),
+        Landing::SubPhaseAfterRecord {
+            record: 2,
+            sub_phase: TUTORIAL_SUB_PHASE,
+        },
     ),
     jump(
         60,
         "Factory, first saw",
-        Landing::NotReady(NEEDS_STORY_STATE_BETWEEN_RECORDS),
+        Landing::SubPhaseAfterRecord {
+            record: 2,
+            sub_phase: ARM_BOSS_SUB_PHASE,
+        },
     ),
     jump(70, "Factory, first area", Landing::ChapterRecord(4)),
     jump(

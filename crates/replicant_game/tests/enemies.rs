@@ -28,6 +28,7 @@ fn sighting(actor: u64, group: u16, serial: i32) -> EnemySighting {
         class_id: 0,
         position: [actor as f32, 0.0, 0.0],
         yaw_radians: 0.5,
+        up: None,
         motion: None,
         hp: 50,
         max_hp: 50,
@@ -43,6 +44,7 @@ fn state(group: u16, ordinal: u16, x: f32) -> EnemyState {
         id: id(group, ordinal),
         position: [x, 0.0, 0.0],
         yaw_radians: 0.0,
+        up: None,
         motion: None,
         hp: 10,
         max_hp: 20,
@@ -203,6 +205,7 @@ fn a_reused_address_after_a_leftover_went_is_a_new_enemy() {
 fn a_sighting_becomes_a_valid_wire_state() {
     let odd = EnemySighting {
         yaw_radians: 7.0,
+        up: None,
         hp: 80,
         max_hp: 60,
         ..sighting(0xA, 4, 1)
@@ -349,7 +352,7 @@ fn the_shadow_matrix_keeps_the_enemys_scale_and_takes_the_hosts_pose() {
         let value = f32::from_le_bytes(block[at..at + 4].try_into().expect("4 bytes")) * 2.5;
         block[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    let matrix = shadow_matrix(&block, [10.0, 20.0, 30.0], 1.2);
+    let matrix = shadow_matrix(&block, [10.0, 20.0, 30.0], 1.2, None);
     let mut moved = [0_u8; ACTOR_TRANSFORM_BLOCK_BYTES];
     moved.copy_from_slice(&matrix[..ACTOR_TRANSFORM_BLOCK_BYTES]);
     let pose = PuppetPose::from_transform_block(&moved);
@@ -439,6 +442,34 @@ fn the_scan_keeps_live_enemies_and_skips_the_player_puppets_and_props() {
     assert_eq!(enemy.position, [4.0, 5.0, 6.0]);
     assert!((enemy.yaw_radians - 0.25).abs() < 1e-5);
     assert_eq!((enemy.hp, enemy.max_hp), (30, 40));
+}
+
+#[test]
+fn the_scan_reaches_all_128_cubes_of_one_group() {
+    let mut memory = FakeMemory::new();
+    let table_bytes = usize::from(ENEMY_GROUP_COUNT) * ACTOR_MANAGER_GROUP_STRIDE as usize;
+    memory.put_at_rva(
+        u32::try_from(u64::from(ACTOR_MANAGER_RVA) + ACTOR_MANAGER_GROUP_COUNT_OFFSET)
+            .expect("rva"),
+        &vec![0_u8; table_bytes],
+    );
+    put_actor(&mut memory, ENEMY, 1, 0x8, 77);
+    set_group_count(&mut memory, 1001, 128);
+    let found = scan_enemies(
+        &memory,
+        None,
+        &[],
+        |group, index| {
+            if group == 1001 && index < 128 {
+                ENEMY
+            } else {
+                0
+            }
+        },
+        |_| Some((60, 60)),
+    )
+    .expect("scan");
+    assert_eq!(found.len(), 128);
 }
 
 #[test]

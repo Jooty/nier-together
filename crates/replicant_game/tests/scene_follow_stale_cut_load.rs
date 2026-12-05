@@ -1,6 +1,7 @@
 use replicant_game::fight_sync::SlotState;
 use replicant_game::scene_follow::{
-    LocalCut, StaleCutLoad, cut_load_call, cut_to_load, stale_cut_load,
+    LocalCut, StaleCutLoad, StaleSceneEnd, StaleSceneStart, cut_load_call, cut_to_load,
+    stale_cut_load, stale_scene_end, stale_scene_start,
 };
 use replicant_game::story_relay::RelayCallGate;
 use replicant_proto::{SceneCut, StoryCall};
@@ -139,4 +140,84 @@ fn only_the_scene_follows_cut_load_is_judged_stale() {
         tick_as_the_hook_does(&mut gate, SlotState::Idle, &loaded(MANOR_EVENT), true);
     assert_eq!((dropped, due), (Vec::new(), Some(start)));
     assert_eq!(gate.waiting_len(), 1);
+}
+
+fn scene_start() -> StoryCall {
+    StoryCall {
+        phase: MANOR_PHASE,
+        pack: 0,
+        function: format!("{MANOR_EVENT}_01_Start"),
+        args: Vec::new(),
+    }
+}
+
+#[test]
+fn a_scene_start_is_dropped_at_the_pop_when_the_guest_is_in_a_scene() {
+    assert_eq!(
+        stale_scene_start(&scene_start(), &loaded(MANOR_EVENT), true),
+        Some(StaleSceneStart::OwnSceneRuns)
+    );
+}
+
+#[test]
+fn a_scene_start_is_dropped_at_the_pop_when_the_cut_is_no_longer_loaded() {
+    assert_eq!(
+        stale_scene_start(&scene_start(), &no_cut(), false),
+        Some(StaleSceneStart::CutNotLoaded)
+    );
+}
+
+#[test]
+fn a_scene_start_with_its_cut_loaded_outside_a_scene_goes() {
+    assert_eq!(
+        stale_scene_start(&scene_start(), &loaded(MANOR_EVENT), false),
+        None
+    );
+    let cut_load = cut_load_call(MANOR_PHASE, &manor_cut());
+    assert_eq!(stale_scene_start(&cut_load, &no_cut(), true), None);
+}
+
+const LATE_PHASE: u16 = 30;
+const FINISHED_EVENT: &str = "EID_3100_a0085g";
+const LATER_EVENT: &str = "EID_3100_a0090";
+
+fn scene_end(function: &str) -> StoryCall {
+    StoryCall {
+        phase: LATE_PHASE,
+        pack: 0,
+        function: function.to_owned(),
+        args: Vec::new(),
+    }
+}
+
+#[test]
+fn an_end_this_game_already_ran_is_dropped_at_the_pop() {
+    let end = scene_end(&format!("{FINISHED_EVENT}_End"));
+    assert_eq!(
+        stale_scene_end(&end, &no_cut(), false, true),
+        Some(StaleSceneEnd::AlreadyRan)
+    );
+}
+
+#[test]
+fn an_end_after_a_later_scene_began_is_dropped_at_the_pop() {
+    let end = scene_end(&format!("{FINISHED_EVENT}_End"));
+    assert_eq!(
+        stale_scene_end(&end, &loaded(LATER_EVENT), true, false),
+        Some(StaleSceneEnd::LaterSceneRuns)
+    );
+}
+
+#[test]
+fn a_normal_end_still_runs() {
+    let end = scene_end(&format!("{LATER_EVENT}_01_End"));
+    assert_eq!(stale_scene_end(&end, &no_cut(), false, false), None);
+    assert_eq!(
+        stale_scene_end(&end, &loaded(LATER_EVENT), true, false),
+        None
+    );
+    assert_eq!(
+        stale_scene_end(&scene_start(), &no_cut(), false, true),
+        None
+    );
 }

@@ -35,6 +35,11 @@ impl RecentCallbacks {
             .map(|(_, fired_ms)| now_ms.saturating_sub(*fired_ms))
     }
 
+    pub fn fired_since(&self, name: &str, since_ms: u64, now_ms: u64) -> bool {
+        self.ms_since_fired(name, now_ms)
+            .is_some_and(|ago| now_ms.saturating_sub(ago) >= since_ms)
+    }
+
     pub fn names_before_scene(&self, now_ms: u64) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for (name, fired_ms) in self.fired.iter().rev() {

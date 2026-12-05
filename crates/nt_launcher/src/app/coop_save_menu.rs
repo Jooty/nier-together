@@ -72,7 +72,7 @@ impl CoopSaveMenuExt for NierLauncher {
         let stamp = format_stamp(&chrono::Utc::now());
         match delete_coop_saves(&save_dir, &saves, &root, &stamp) {
             Ok(deleted) => self.log.push(deleted_line(profile, &deleted)),
-            Err(error) => self.log.push(format!("co-op saves not deleted: {error}")),
+            Err(error) => self.failures.record(&mut self.log, error.plain()),
         }
         self.refresh();
     }

@@ -1,3 +1,5 @@
+use crate::partner::SourceEnables;
+
 const DASH_STATE: i32 = 0x12;
 const SPRINT_STATE: i32 = 0x3;
 
@@ -10,12 +12,19 @@ pub struct OwnDashCut {
     pub held_buttons_at_the_dash_start: Option<u32>,
     pub speed: f32,
     pub input_ignore_seconds: f32,
+    pub source_enables: Option<SourceEnables>,
+    pub stick_length: f32,
+    pub input_mode: Option<u32>,
     pub inside_a_held_body_update: bool,
     pub caller_rvas: Vec<u32>,
 }
 
 pub fn is_a_dash_state(state: i32) -> bool {
     state == DASH_STATE || state == SPRINT_STATE
+}
+
+pub fn is_the_dash_state(state: i32) -> bool {
+    state == DASH_STATE
 }
 
 /// True when a start of `started` takes a body that is in `current` out of its dash or sprint.
@@ -43,6 +52,18 @@ pub fn own_dash_cut_line(cut: &OwnDashCut, number: u32, at_most_a_minute: u32) -
             }
         },
     );
+    let sources = cut.source_enables.map_or_else(
+        || "not read".to_owned(),
+        |enables| {
+            format!(
+                "pad {}, mouse {}, keyboard {}",
+                enables.pad, enables.mouse, enables.keyboard
+            )
+        },
+    );
+    let input_mode = cut
+        .input_mode
+        .map_or_else(|| "not read".to_owned(), |mode| mode.to_string());
     let callers = if cut.caller_rvas.is_empty() {
         "none found".to_owned()
     } else {
@@ -53,11 +74,12 @@ pub fn own_dash_cut_line(cut: &OwnDashCut, number: u32, at_most_a_minute: u32) -
             .join(", ")
     };
     format!(
-        "own dash: the hero went from state {:#X} to {:#X}; held buttons {:#X} (at the dash's start {held_at_start}, let go since: {let_go}), speed {}, input ignore {} s, a held body's update was running: {}, game code on the stack {callers} (line {number}, at most {at_most_a_minute} a minute)",
+        "own dash: the hero went from state {:#X} to {:#X}; held buttons {:#X} (at the dash's start {held_at_start}, let go since: {let_go}), speed {}, stick length {}, source enables ({sources}), input mode {input_mode}, input ignore {} s, a held body's update was running: {}, game code on the stack {callers} (line {number}, at most {at_most_a_minute} a minute)",
         cut.from_state,
         cut.to_state,
         cut.held_buttons_now,
         cut.speed,
+        cut.stick_length,
         cut.input_ignore_seconds,
         if cut.inside_a_held_body_update {
             "yes"

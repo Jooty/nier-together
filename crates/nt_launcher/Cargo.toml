@@ -36,6 +36,7 @@ kindred_hook = { workspace = true }
 kindred_launcher = { workspace = true }
 kindred_launcher_core = { workspace = true }
 kindred_wire = { workspace = true }
+automata_game = { workspace = true }
 nt_launcher_core = { workspace = true }
 kindred_ui_style = { workspace = true }
 nt_theme = { workspace = true }
@@ -43,6 +44,9 @@ replicant_proto = { workspace = true }
 kindred_net = { workspace = true, features = ["iroh"] }
 egui_kittest = { version = "0.37", default-features = false, features = ["wgpu"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_Input_XboxController"] }
 
 [build-dependencies]
 kindred_build = { workspace = true }

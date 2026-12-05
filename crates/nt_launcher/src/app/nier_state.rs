@@ -1,27 +1,31 @@
 use eframe::egui::Context;
 
+use kindred_launcher_core::plain_error::{PlainError, plain_error};
 use nt_launcher_core::{
-    Character, ScaleUpInputs, SeatNameChoice, SeatNameInputs, current_map, current_mode,
-    declined_scale_up_kept, followed_lobby_kind, hosting_kind, own_seat_name, scale_up_offered,
+    Character, GameProfile, ScaleUpInputs, SeatNameChoice, SeatNameInputs, current_map,
+    current_mode, declined_scale_up_kept, followed_lobby_kind, hosting_kind,
+    offers_keyboard_mouse_fixes, own_seat_name, scale_up_offered,
 };
 
 use replicant_proto::{GUEST_BODY, GameReadiness, HOST_BODY, PartnerBody};
 
 use crate::app::event_log_line;
+use crate::app::late_seat::LateSeatExt;
 use crate::app::nier_launcher_ext::NierLauncherSteps;
-use crate::app::{NierLauncher, NierLauncherExt, Role};
+use crate::app::{FailureLines, NierLauncher, NierLauncherExt, Role};
 use crate::app::{STEAM_RUN_URL_PREFIX, run_install};
 use crate::game_link::{
     StartSetting, clear_boot, clear_link, write_boot, write_character, write_coop_save_file,
-    write_dev_switches, write_link, write_log, write_new_game, write_settings, write_start,
+    write_dev_switches, write_keyboard_mouse, write_link, write_log, write_new_game,
+    write_settings, write_start, write_started_alone,
 };
 use crate::lobby::{
-    FollowNotice, GUEST_WAIT_FOR_HOST_GAME_SECONDS, GuestWaitStep, GuestWaiting, HostClosedInputs,
-    LastLaunch, LaunchMode, NameError, PlayerStatus, QuitFallback, QuitStep, ReadyInputs,
-    character_id_at, character_index_of, guest_accepts_start, host_game_closed, launch_start,
+    FollowNotice, GUEST_WAIT_FOR_HOST_GAME_SECONDS, GuestStartStep, GuestStartWait, GuestWaitStep,
+    GuestWaiting, HostClosedInputs, LastLaunch, LaunchMode, NameError, PlayerStatus, QuitFallback,
+    QuitStep, ReadyInputs, character_id_at, character_index_of, host_game_closed, launch_start,
     lobby_picks_character_id, lobby_ready, new_game_slot, own_character_id, own_choices,
     own_close_notice, partner_character_id, player_status, relaunch_choice, resolve_mode,
-    validate_name,
+    started_with_nobody_else, validate_name,
 };
 use crate::logs::{game_log_name, launcher_log_name};
 use crate::net::{
@@ -30,7 +34,7 @@ use crate::net::{
 };
 use crate::nier_app::NIER_APP;
 use crate::saves::{
-    SlotError, SlotSummary, backup_coop_file, backup_root, backup_saves, coop_backup_root,
+    CoopTargetError, SlotError, SlotSummary, backup_coop_file, backup_root, backup_saves,
     coop_copy_target_slot, coop_gamedata_path, copy_slot_into_coop, default_slot,
     drop_lost_campaigns, format_stamp, fresh_coop_file, gamedata_path, list_backups,
     read_coop_slots, read_slots, restore_coop_backup, save_dir, seat_backups_dir, slot_label,
@@ -38,17 +42,17 @@ use crate::saves::{
 };
 use crate::seat_round::{GuestSeatRound, HostSeatRound, HostStartStep};
 use crate::second_copy::{character_environment, start_environment};
-use kindred_launcher_core::config::data_dir;
 use kindred_launcher_core::install::{
-    GAME_NEVER_APPEARED_SECONDS, GameWatch, GameWatchStep, ModStatus, end_processes, game_pids,
-    mod_mismatch, open_url,
+    GAME_NEVER_APPEARED_SECONDS, GameWatch, GameWatchStep, ModStatus, end_processes, mod_mismatch,
 };
-use kindred_launcher_core::logs::{LogWriter, logs_dir, path_as_the_game_sees_it, rotate_log};
+use kindred_launcher_core::logs::{LogWriter, path_as_the_game_sees_it, rotate_log};
 use kindred_launcher_core::second_copy::{EARLY_EXIT_SECONDS, build_command, start_second_copy};
 use nt_launcher_core::StartGateStep;
 use replicant_proto::CampaignCard;
 
 const HOST_MEMBER_SLOT: u8 = 0;
+const HOOK_OF_ANOTHER_BUILD_TEXT: &str =
+    "The mod in your game is from another build than this launcher. Press Play to update it.";
 const GAME_NOT_FOUND_TEXT: &str = "Game not found. Set the folder in Settings.";
 
 pub(crate) struct ResolvedLaunch {
@@ -81,7 +85,10 @@ impl NierLauncherExt for NierLauncher {
     }
 
     fn refresh_saves(&mut self) {
-        self.session.backups = coop_backup_root()
+        self.session.backups = self
+            .session
+            .host
+            .coop_backup_root()
             .map(|root| list_backups(&root))
             .unwrap_or_default();
         self.session.normal_slots = self
@@ -109,8 +116,8 @@ impl NierLauncherExt for NierLauncher {
                 Vec::new()
             }
             Some(Err(error)) => {
-                self.log
-                    .push(format!("could not read the save slots: {error}"));
+                self.failures
+                    .record(&mut self.log, plain_error("read the save slots", &error));
                 Vec::new()
             }
             None => Vec::new(),
@@ -249,6 +256,7 @@ impl NierLauncherExt for NierLauncher {
         );
         for event in events {
             self.feed_seat_rounds(event, net);
+            self.feed_seat_question(event, net);
             match event {
                 LauncherEvent::GameChangedSettings { settings } => {
                     self.config.game.take_player_settings(*settings);
@@ -271,14 +279,22 @@ impl NierLauncherExt for NierLauncher {
                     self.session.partner_game_seen_linked |= *readiness != GameReadiness::NotLinked;
                 }
                 LauncherEvent::GameLinked => self.session.game_linked_since_launch = true,
+                LauncherEvent::BuildsDiffer { .. } => self.mark_hook_as_another_build(),
                 LauncherEvent::GameUnlinked { .. }
                     if self.session.game_linked_since_launch && self.session.lobby_started =>
                 {
                     self.mark_game_closed();
                 }
-                LauncherEvent::LobbyStartReceived { .. } => self.start_as_guest(),
+                LauncherEvent::LobbyStartReceived { mode } => self.start_as_guest(*mode),
+                LauncherEvent::MemberJoined { slot, name } if !self.session.link.guest => {
+                    self.catch_up_late_member(*slot, name, net);
+                }
+                LauncherEvent::MemberLeft { slot, .. }
+                    if self.session.link.guest && *slot != HOST_MEMBER_SLOT => {}
                 LauncherEvent::SessionEnded { cause, last_seen } => {
                     self.session.session_ends.push((*cause, last_seen.clone()));
+                    self.session.host_started = None;
+                    self.session.guest_start_wait = None;
                     self.session.lobby_started = false;
                     self.session.guest_waiting = None;
                     self.session.partner_game_seen_linked = false;
@@ -288,6 +304,10 @@ impl NierLauncherExt for NierLauncher {
                 LauncherEvent::MemberLeft { .. }
                 | LauncherEvent::Stopped
                 | LauncherEvent::Failed { .. } => {
+                    if !matches!(event, LauncherEvent::MemberLeft { .. }) {
+                        self.session.host_started = None;
+                    }
+                    self.session.guest_start_wait = None;
                     self.session.lobby_started = false;
                     self.session.guest_waiting = None;
                     self.session.partner_game_seen_linked = false;
@@ -307,8 +327,8 @@ impl NierLauncherExt for NierLauncher {
             && let Err(error) = clear_link(game.profile, &game.game_dir)
                 .and_then(|()| clear_boot(game.profile, &game.game_dir))
         {
-            self.log
-                .push(format!("could not clean up the link: {error}"));
+            self.failures
+                .record(&mut self.log, plain_error("clean up the link", &error));
         }
     }
 
@@ -413,7 +433,11 @@ impl NierLauncherExt for NierLauncher {
         {
             let report = run_install(game, &self.settings, self.dll_source.clone());
             let failed = report.failed;
-            self.log.extend(report.lines);
+            if !failed {
+                self.session.hook_of_another_build = false;
+            }
+            self.failures
+                .record_lines(&mut self.log, report.into_failure_lines());
             self.refresh();
             if failed {
                 self.session.lobby_started = false;
@@ -423,14 +447,26 @@ impl NierLauncherExt for NierLauncher {
         let log_path = self.start_game_log(role);
         if let (Some(game), Some(port)) = (&self.game, self.session.link_port) {
             if let Err(error) = write_link(game.profile, &game.game_dir, port, &resolved.name) {
-                self.log
-                    .push(format!("could not write the link for the game: {error}"));
+                self.failures.record(
+                    &mut self.log,
+                    plain_error("write the link for the game", &error),
+                );
             }
             if let Some(log_path) = &log_path
                 && let Err(error) = write_log(game.profile, &game.game_dir, log_path)
             {
-                self.log
-                    .push(format!("could not write the game log path: {error}"));
+                self.failures.record(
+                    &mut self.log,
+                    plain_error("write the game log path", &error),
+                );
+            }
+            let alone =
+                started_with_nobody_else(role == Role::Guest, self.session.link.members.len());
+            if let Err(error) = write_started_alone(game.profile, &game.game_dir, alone) {
+                self.failures.record(
+                    &mut self.log,
+                    plain_error("write whether the start was alone", &error),
+                );
             }
             if lobby_picks_character_id(game.profile) {
                 self.write_character_file(role);
@@ -439,8 +475,8 @@ impl NierLauncherExt for NierLauncher {
             }
             self.write_settings_file();
         }
-        let pids_before_launch = game_pids(self.profile);
-        match open_url(&format!(
+        let pids_before_launch = self.session.host.game_pids(self.profile);
+        match self.session.host.open_url(&format!(
             "{STEAM_RUN_URL_PREFIX}{}",
             self.profile.steam_app_id
         )) {
@@ -450,7 +486,8 @@ impl NierLauncherExt for NierLauncher {
                 self.session.game_watch = Some(GameWatch::new(&pids_before_launch));
             }
             Err(error) => {
-                self.log.push(format!("could not open Steam: {error}"));
+                self.failures
+                    .record(&mut self.log, plain_error("open Steam", &error));
                 self.session.lobby_started = false;
                 return false;
             }
@@ -508,9 +545,10 @@ impl NierLauncherExt for NierLauncher {
                     command.shell_line()
                 ));
             }
-            Err(error) => self
-                .log
-                .push(format!("could not build the launch command: {error}")),
+            Err(error) => self.failures.record(
+                &mut self.log,
+                PlainError::from_text("build the launch command", &error),
+            ),
         }
     }
 
@@ -530,13 +568,15 @@ impl NierLauncherExt for NierLauncher {
             Ok((_, files)) => self
                 .log
                 .push(format!("saved backup {stamp} ({files} files)")),
-            Err(error) => self.log.push(format!("backup failed: {error}")),
+            Err(error) => self
+                .failures
+                .record(&mut self.log, plain_error("back up the saves", &error)),
         }
         self.refresh_saves();
     }
 
     fn backup_coop_saves(&mut self) {
-        let (Some(game), Some(root)) = (&self.game, coop_backup_root()) else {
+        let (Some(game), Some(root)) = (&self.game, self.session.host.coop_backup_root()) else {
             self.log
                 .push("no game found, so no co-op saves to back up".to_owned());
             return;
@@ -549,7 +589,10 @@ impl NierLauncherExt for NierLauncher {
         let stamp = format_stamp(&chrono::Local::now());
         match backup_coop_file(&saves, &root, &stamp) {
             Ok(_) => self.log.push(format!("saved co-op backup {stamp}")),
-            Err(error) => self.log.push(format!("co-op backup failed: {error}")),
+            Err(error) => self.failures.record(
+                &mut self.log,
+                plain_error("back up the co-op saves", &error),
+            ),
         }
         self.refresh_saves();
     }
@@ -557,7 +600,7 @@ impl NierLauncherExt for NierLauncher {
     fn restore_selected_backup(&mut self) {
         let (Some(game), Some(root), Some(stamp)) = (
             &self.game,
-            coop_backup_root(),
+            self.session.host.coop_backup_root(),
             self.session.selected_backup.clone(),
         ) else {
             return;
@@ -577,7 +620,9 @@ impl NierLauncherExt for NierLauncher {
             Ok(_) => self.log.push(format!(
                 "restored co-op backup {stamp}; the co-op saves it replaced are in before-restore-{now}"
             )),
-            Err(error) => self.log.push(format!("restore failed: {error}")),
+            Err(error) => self
+                .failures
+                .record(&mut self.log, plain_error("restore the co-op backup", &error)),
         }
         self.refresh_saves();
     }
@@ -598,19 +643,26 @@ impl NierLauncherExt for NierLauncher {
         };
         let to = match coop_copy_target_slot(&saves) {
             Ok(slot) => slot,
+            Err(CoopTargetError::Full) => {
+                self.log
+                    .push("copy refused: the co-op save file has no empty slot left".to_owned());
+                return;
+            }
             Err(error) => {
-                self.log.push(format!("copy refused: {error}"));
+                self.failures
+                    .record(&mut self.log, plain_error("copy the save", &error));
                 return;
             }
         };
         let stamp = format_stamp(&chrono::Local::now());
-        if let Some(root) = coop_backup_root()
+        if let Some(root) = self.session.host.coop_backup_root()
             && coop_gamedata_path(&saves).is_some_and(|path| path.is_file())
             && let Err(error) = backup_coop_file(&saves, &root, &format!("before-copy-{stamp}"))
         {
-            self.log.push(format!(
-                "copy refused: could not back up the co-op file first ({error})"
-            ));
+            self.failures.record(
+                &mut self.log,
+                plain_error("back up the co-op file before copying", &error),
+            );
             return;
         }
         match copy_slot_into_coop(&saves, from, to) {
@@ -621,13 +673,20 @@ impl NierLauncherExt for NierLauncher {
                     slot_label(to)
                 ));
             }
-            Err(error) => self.log.push(format!("copy failed: {error}")),
+            Err(error) => self
+                .failures
+                .record(&mut self.log, plain_error("copy the save", &error)),
         }
         self.refresh_saves();
     }
 
     fn follow_the_hosts_kind(&mut self) {
-        if !self.session.link.guest || self.session.link.state != ConnectionState::Connected {
+        if !self.session.link.guest
+            || self.session.link.state != ConnectionState::Connected
+            || self.session.guest_start_wait.is_some()
+            || self.session.guest_waiting.is_some()
+            || self.session.lobby_started
+        {
             return;
         }
         let host_kind = self
@@ -656,6 +715,14 @@ impl NierLauncherExt for NierLauncher {
                 .is_some_and(GuestSeatRound::seat_expected)
     }
 
+    fn guest_session_path(&self) -> Option<std::path::PathBuf> {
+        self.session
+            .guest_round
+            .as_ref()?
+            .prepared()
+            .map(|prepared| prepared.path.clone())
+    }
+
     fn campaign_card(&self) -> Option<&CampaignCard> {
         self.session.guest_round.as_ref()?.card()
     }
@@ -665,6 +732,7 @@ impl NierLauncherExt for NierLauncher {
     }
 
     fn press_start(&mut self, net: &dyn LauncherNet, mode: u8, now_seconds: f64) {
+        self.drop_seat_question(net);
         self.refresh_saves();
         let slot = self.session.selected_slot.and_then(|picked| {
             self.session
@@ -683,6 +751,10 @@ impl NierLauncherExt for NierLauncher {
             (true, Some(slot), Some(guest), Some(round)) => {
                 round.begin_start(net, guest, &slot, now_seconds)
             }
+            (true, Some(slot), None, Some(round)) => {
+                round.begin_alone(net, &slot);
+                HostStartStep::LaunchNow
+            }
             _ => HostStartStep::LaunchNow,
         };
         self.take_round_logs();
@@ -690,6 +762,7 @@ impl NierLauncherExt for NierLauncher {
             HostStartStep::LaunchNow => {
                 if self.launch(Role::Host, mode) {
                     net.start_lobby(mode);
+                    self.remember_host_start(net, mode);
                 }
             }
             HostStartStep::Waiting => {
@@ -705,7 +778,8 @@ impl NierLauncherExt for NierLauncher {
             viewer_is_guest: self.session.link.guest,
             continue_mode: self.session.lobby_mode == LOBBY_MODE_CONTINUE,
             already_started: self.session.lobby_started
-                || self.session.pending_host_start.is_some(),
+                || self.session.pending_host_start.is_some()
+                || self.session.host_started.is_some(),
             picked_slot: picked,
             guest_connected: self.session.link.partner().is_some(),
             picked_slot_has_seat: picked.and_then(|slot| {
@@ -739,12 +813,14 @@ impl NierLauncherExt for NierLauncher {
             self.log.push(format!(
                 "could not give {name} a copy of the host's save: {reason}"
             ));
+            self.failures.record_detail(&self.log, reason.detail);
             self.session.scale_up_declined = self.session.selected_slot;
         }
         self.take_round_logs();
     }
 
     fn step_seat_round(&mut self, net: &dyn LauncherNet, now_seconds: f64) {
+        self.step_seat_question(net, now_seconds);
         if let Some(step) = self
             .session
             .host_round
@@ -765,6 +841,68 @@ impl NierLauncherExt for NierLauncher {
         );
         self.send_card_for_pick(net);
         self.take_round_logs();
+    }
+
+    fn step_guest_launch(&mut self, now_seconds: f64) {
+        self.step_guest_start(now_seconds);
+        self.step_guest_wait(now_seconds);
+    }
+
+    fn play_without_coop(&mut self, profile: &'static GameProfile) -> Result<(), String> {
+        if !self.choose_game(profile) {
+            return Err("Finish the current game first.".to_owned());
+        }
+        if !self.session.host.game_pids(profile).is_empty() {
+            return Err("The game is already running. Close it, then try again.".to_owned());
+        }
+        match self
+            .session
+            .host
+            .open_url(&format!("{STEAM_RUN_URL_PREFIX}{}", profile.steam_app_id))
+        {
+            Ok(()) => {
+                self.log
+                    .push("asked Steam to start the game without co-op".to_owned());
+                Ok(())
+            }
+            Err(error) => {
+                self.failures
+                    .record(&mut self.log, plain_error("open Steam", &error));
+                Err("Steam could not be opened. Start Steam, then try again.".to_owned())
+            }
+        }
+    }
+
+    fn mark_hook_as_another_build(&mut self) {
+        self.session.hook_of_another_build = true;
+        self.session.hook_build_when_marked = self.active_installed_build();
+        if self.mod_status == ModStatus::Current {
+            self.mod_status = ModStatus::Outdated;
+        }
+        self.log.push(HOOK_OF_ANOTHER_BUILD_TEXT.to_owned());
+    }
+
+    fn follow_refreshed_cards(&mut self) {
+        if let Some(cards) = self.session.host.cards() {
+            let active = cards
+                .iter()
+                .find(|card| card.profile.game_id == self.profile.game_id)
+                .cloned();
+            self.game = active.as_ref().and_then(|card| card.install.clone());
+            self.dll_source = active.as_ref().and_then(|card| card.dll_source.clone());
+            self.mod_status = active.map_or(ModStatus::NotInstalled, |card| card.mod_status);
+            self.cards = cards;
+        }
+        // An install since the mark replaced the hook, so it is no longer known to be of another build.
+        if self.session.hook_of_another_build
+            && self.active_installed_build() != self.session.hook_build_when_marked
+        {
+            self.session.hook_of_another_build = false;
+        }
+        if self.session.hook_of_another_build && self.mod_status == ModStatus::Current {
+            self.mod_status = ModStatus::Outdated;
+        }
+        self.refresh_saves();
     }
 
     fn before_leaving(&mut self, net: &dyn LauncherNet) {
@@ -801,26 +939,86 @@ impl NierLauncherSteps for NierLauncher {
             .and_then(|index| character_id_at(self.profile, index))
     }
 
-    fn start_as_guest(&mut self) {
-        let own = self.own_lobby_ready();
-        let connected = self.session.link.state == ConnectionState::Connected;
-        if !guest_accepts_start(
-            connected,
-            self.session.link.guest,
-            self.session.lobby_started,
-            own,
-        ) {
+    fn start_as_guest(&mut self, mode: u8) {
+        if !self.session.link.guest
+            || self.session.lobby_started
+            || self.session.own_game_running
+            || self.session.guest_start_wait.is_some()
+        {
             self.log.push(
-                "ignored a start from the host: not connected, not ready or already started"
+                "ignored a start from the host: not a guest, already started or already waiting"
                     .to_owned(),
             );
             return;
         }
-        self.begin_game_launch();
-        self.session.lobby_started = true;
-        self.session.guest_waiting = Some(GuestWaiting::new(own.mode));
+        self.session.lobby_mode = mode;
+        self.session.tab_to_follow = Some(mode);
+        self.session.guest_start_wait = Some(GuestStartWait::new());
         self.log
-            .push("waiting for the host's game to start".to_owned());
+            .push("the host started: your game launches as soon as you are ready".to_owned());
+    }
+
+    fn step_guest_start(&mut self, now_seconds: f64) {
+        if self.session.guest_start_wait.is_none()
+            || !self.session.link.guest
+            || self.session.link.state != ConnectionState::Connected
+            || self.session.host_deciding_on_your_save
+        {
+            return;
+        }
+        let own = self.own_lobby_ready();
+        let seat_pending = self.guest_plays_a_seat()
+            && !self
+                .session
+                .guest_round
+                .as_ref()
+                .is_some_and(GuestSeatRound::seat_written_this_session);
+        let Some(step) = self
+            .session
+            .guest_start_wait
+            .as_mut()
+            .map(|wait| wait.step(own.ready, seat_pending, now_seconds))
+        else {
+            return;
+        };
+        match step {
+            GuestStartStep::KeepWaiting => {}
+            GuestStartStep::Begin => {
+                self.session.guest_start_wait = None;
+                self.begin_game_launch();
+                self.session.lobby_started = true;
+                self.session.guest_waiting = Some(GuestWaiting::new(own.mode));
+                self.log
+                    .push("waiting for the host's game to start".to_owned());
+            }
+            GuestStartStep::GiveUpOnSeat => {
+                self.session.guest_start_wait = None;
+                self.fail_launch(
+                    "The host's save for your seat did not arrive in time, so the game was not started."
+                        .to_owned(),
+                );
+            }
+        }
+    }
+
+    fn active_installed_build(&self) -> Option<String> {
+        self.cards
+            .iter()
+            .find(|card| card.profile.game_id == self.profile.game_id)
+            .and_then(|card| card.installed_build.clone())
+    }
+
+    fn remember_host_start(&mut self, net: &dyn LauncherNet, mode: u8) {
+        self.session.host_started = Some(mode);
+        net.hold_late_starts(true);
+    }
+
+    fn watched_game_readiness(&self) -> GameReadiness {
+        if self.session.link.guest {
+            self.session.link.host_readiness()
+        } else {
+            self.session.link.partner_readiness()
+        }
     }
 
     fn begin_game_launch(&mut self) {
@@ -828,15 +1026,16 @@ impl NierLauncherSteps for NierLauncher {
         self.session.follow_notice = None;
         self.session.game_linked_since_launch = false;
         self.session.partner_game_seen_linked =
-            self.session.link.partner_readiness() != GameReadiness::NotLinked;
+            self.watched_game_readiness() != GameReadiness::NotLinked;
     }
 
     fn step_guest_wait(&mut self, now_seconds: f64) {
+        let readiness = self.watched_game_readiness();
         let Some(waiting) = self.session.guest_waiting.as_mut() else {
             return;
         };
         let mode = waiting.mode;
-        match waiting.step(self.session.link.partner_readiness(), now_seconds) {
+        match waiting.step(readiness, now_seconds) {
             GuestWaitStep::KeepWaiting => {}
             GuestWaitStep::LaunchNow => {
                 self.session.guest_waiting = None;
@@ -854,7 +1053,7 @@ impl NierLauncherSteps for NierLauncher {
     }
 
     fn poll_game_process(&mut self, now_seconds: f64, ctx: &Context) {
-        let pids = game_pids(self.profile);
+        let pids = self.session.host.game_pids(self.profile);
         self.any_game_running = !pids.is_empty();
         self.session.own_game_running = self
             .session
@@ -892,6 +1091,9 @@ impl NierLauncherSteps for NierLauncher {
         self.session.seat_flush_due |= self.session.link.guest;
         self.session.game_closed = true;
         self.session.lobby_started = false;
+        if !self.session.link.guest {
+            self.session.host_started = None;
+        }
         self.session.own_readiness = GameReadiness::NotLinked;
         if already_closed {
             return;
@@ -922,7 +1124,7 @@ impl NierLauncherSteps for NierLauncher {
             waiting_for_host_game: self.session.guest_waiting.is_some(),
             own_game_closed: self.session.game_closed,
             partner_seen_linked: self.session.partner_game_seen_linked,
-            partner: self.session.link.partner_readiness(),
+            partner: self.watched_game_readiness(),
             notice_shown: self.session.follow_notice.is_some(),
         });
         if host_closed {
@@ -942,7 +1144,7 @@ impl NierLauncherSteps for NierLauncher {
             .session
             .game_watch
             .as_ref()
-            .map(|watch| watch.pids_running(&game_pids(self.profile)))
+            .map(|watch| watch.pids_running(&self.session.host.game_pids(self.profile)))
             .unwrap_or_default();
         if let Some(copy) = &self.session.second_copy {
             self.log
@@ -996,12 +1198,12 @@ impl NierLauncherSteps for NierLauncher {
             character_id,
             partner_id,
         ) {
-            self.log
-                .push(format!("could not write the character: {error}"));
+            self.failures
+                .record(&mut self.log, plain_error("write the character", &error));
         }
         if let Err(error) = write_start(game.profile, &game.game_dir, self.launch_start()) {
-            self.log
-                .push(format!("could not write the start point: {error}"));
+            self.failures
+                .record(&mut self.log, plain_error("write the start point", &error));
         }
     }
 
@@ -1016,7 +1218,7 @@ impl NierLauncherSteps for NierLauncher {
                 "co-op save file: {} ({})",
                 path.display(),
                 std::fs::metadata(&path).map_or_else(
-                    |error| format!("missing: {error}"),
+                    |_| "missing".to_owned(),
                     |meta| format!("{} bytes", meta.len())
                 )
             ),
@@ -1041,8 +1243,10 @@ impl NierLauncherSteps for NierLauncher {
             )
         });
         if let Err(error) = written {
-            self.log
-                .push(format!("could not write the boot settings: {error}"));
+            self.failures.record(
+                &mut self.log,
+                plain_error("write the boot settings", &error),
+            );
         }
     }
 
@@ -1112,17 +1316,19 @@ impl NierLauncherSteps for NierLauncher {
         match fresh_coop_file(vanilla.as_deref()) {
             Ok(bytes) => match std::fs::write(&target, bytes) {
                 Ok(()) => self.log.push("made a fresh co-op save file".to_owned()),
-                Err(error) => self
-                    .log
-                    .push(format!("could not write the co-op save file: {error}")),
+                Err(error) => self.failures.record(
+                    &mut self.log,
+                    plain_error("write the co-op save file", &error),
+                ),
             },
             Err(SlotError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.log
                     .push("no normal save file yet: the game makes the co-op save".to_owned());
             }
-            Err(error) => self
-                .log
-                .push(format!("could not make a fresh co-op save file: {error}")),
+            Err(error) => self.failures.record(
+                &mut self.log,
+                plain_error("make a fresh co-op save file", &error),
+            ),
         }
     }
 
@@ -1140,12 +1346,26 @@ impl NierLauncherSteps for NierLauncher {
             &self.player_settings(),
             &self.config.game.session_options(),
         ) {
-            self.log
-                .push(format!("could not write the game settings: {error}"));
+            self.failures.record(
+                &mut self.log,
+                plain_error("write the game settings", &error),
+            );
+        }
+        if offers_keyboard_mouse_fixes(game.profile)
+            && let Err(error) = write_keyboard_mouse(
+                game.profile,
+                &game.game_dir,
+                self.config.game.keyboard_mouse,
+            )
+        {
+            self.failures.record(
+                &mut self.log,
+                plain_error("write the keyboard and mouse setting", &error),
+            );
         }
         if let Err(error) = write_dev_switches(game.profile, &game.game_dir, crate::DEV_BUILD) {
-            self.log
-                .push(format!("could not write the dev switches: {error}"));
+            self.failures
+                .record(&mut self.log, plain_error("write the dev switches", &error));
         }
     }
 
@@ -1156,13 +1376,15 @@ impl NierLauncherSteps for NierLauncher {
             return;
         }
         let (Some(game), Some(port)) = (self.game.clone(), self.session.link_port) else {
-            self.fail_second_copy("no game or no link port for a second copy".to_owned());
+            self.fail_second_copy(PlainError::plain(
+                "no game or no link port for a second copy",
+            ));
             return;
         };
         if let Some(message) =
             mod_mismatch(game.profile, &game.game_dir, self.dll_source.as_deref())
         {
-            self.fail_second_copy(message);
+            self.fail_second_copy(PlainError::plain(message));
             return;
         }
         if !lobby_picks_character_id(game.profile) {
@@ -1194,7 +1416,7 @@ impl NierLauncherSteps for NierLauncher {
                 command
             }
             Err(error) => {
-                self.fail_second_copy(format!("could not start a second copy: {error}"));
+                self.fail_second_copy(PlainError::from_text("start a second copy", &error));
                 return;
             }
         };
@@ -1206,7 +1428,9 @@ impl NierLauncherSteps for NierLauncher {
                 ));
                 self.session.second_copy = Some(copy);
             }
-            Err(error) => self.fail_second_copy(format!("could not start a second copy: {error}")),
+            Err(error) => {
+                self.fail_second_copy(PlainError::from_text("start a second copy", &error))
+            }
         }
     }
 
@@ -1216,7 +1440,7 @@ impl NierLauncherSteps for NierLauncher {
         }
         self.session.role_log_chosen = true;
         self.write_new_log_lines();
-        let Some(dir) = logs_dir(&NIER_APP) else {
+        let Some(dir) = self.session.host.logs_dir() else {
             return;
         };
         self.log_writer =
@@ -1226,18 +1450,18 @@ impl NierLauncherSteps for NierLauncher {
     }
 
     fn start_game_log(&mut self, role: Role) -> Option<String> {
-        let path = logs_dir(&NIER_APP)?.join(game_log_name(role));
+        let path = self.session.host.logs_dir()?.join(game_log_name(role));
         if let Err(error) = std::fs::create_dir_all(path.parent()?).and_then(|()| rotate_log(&path))
         {
-            self.log
-                .push(format!("could not rotate the game log: {error}"));
+            self.failures
+                .record(&mut self.log, plain_error("rotate the game log", &error));
         }
         Some(path_as_the_game_sees_it(&path))
     }
 
-    fn fail_second_copy(&mut self, message: String) {
+    fn fail_second_copy(&mut self, plain: PlainError) {
         self.session.lobby_started = false;
-        self.log.push(message);
+        self.failures.record(&mut self.log, plain);
     }
 
     fn poll_second_copy(&mut self) {
@@ -1289,7 +1513,18 @@ impl NierLauncherSteps for NierLauncher {
     fn feed_seat_rounds(&mut self, event: &LauncherEvent, net: &dyn LauncherNet) {
         let saved_on_the_host =
             !self.session.link.guest && matches!(event, LauncherEvent::GameSaved { .. });
-        if !saved_on_the_host && let Some(round) = self.session.guest_round.as_mut() {
+        let seat_while_playing =
+            self.session.own_game_running && matches!(event, LauncherEvent::SeatReceived { .. });
+        if seat_while_playing {
+            self.log.push(
+                "a save from the host arrived while your game is running; it was not written to your session file"
+                    .to_owned(),
+            );
+        }
+        if !saved_on_the_host
+            && !seat_while_playing
+            && let Some(round) = self.session.guest_round.as_mut()
+        {
             round.on_event(net, event);
         }
         let step = if self.session.link.guest {
@@ -1314,6 +1549,7 @@ impl NierLauncherSteps for NierLauncher {
             StartGateStep::Launch => {
                 if self.launch(Role::Host, mode) {
                     net.start_lobby(mode);
+                    self.remember_host_start(net, mode);
                 }
             }
             StartGateStep::Stop(reason) => self.fail_launch(reason),
@@ -1330,6 +1566,7 @@ impl NierLauncherSteps for NierLauncher {
             || !open
             || self.session.lobby_mode != LOBBY_MODE_CONTINUE
             || self.session.pending_host_start.is_some()
+            || self.session.host_started.is_some()
         {
             return;
         }
@@ -1351,10 +1588,18 @@ impl NierLauncherSteps for NierLauncher {
 
     fn take_round_logs(&mut self) {
         if let Some(round) = self.session.host_round.as_mut() {
-            self.log.append(&mut round.log);
+            let lines = FailureLines {
+                lines: std::mem::take(&mut round.log),
+                details: round.failures.take_details(),
+            };
+            self.failures.record_lines(&mut self.log, lines);
         }
         if let Some(round) = self.session.guest_round.as_mut() {
-            self.log.append(&mut round.log);
+            let lines = FailureLines {
+                lines: std::mem::take(&mut round.log),
+                details: round.failures.take_details(),
+            };
+            self.failures.record_lines(&mut self.log, lines);
         }
     }
 
@@ -1404,9 +1649,10 @@ impl NierLauncherSteps for NierLauncher {
                     ));
                 }
             }
-            Err(error) => self
-                .log
-                .push(format!("could not move a lost campaign aside: {error}")),
+            Err(error) => self.failures.record(
+                &mut self.log,
+                plain_error("move a lost campaign aside", &error),
+            ),
         }
     }
 
@@ -1434,7 +1680,12 @@ impl NierLauncherSteps for NierLauncher {
         if current == Some(folder.as_deref()) {
             return;
         }
-        let Some(backups) = data_dir(&NIER_APP).map(|dir| seat_backups_dir(&dir)) else {
+        let Some(backups) = self
+            .session
+            .host
+            .data_dir()
+            .map(|dir| seat_backups_dir(&dir))
+        else {
             return;
         };
         let templates = [saves.as_deref().and_then(gamedata_path), coop.clone()]

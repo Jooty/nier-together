@@ -13,6 +13,7 @@ use crate::diagnostics::log_line;
 use crate::game_hooks::hook_address;
 use crate::memory::InProcessMemory;
 use crate::puppet::game_calls::GameCalls;
+use crate::puppet::scene_trace;
 
 static ORIGINAL_RELEASE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static GAME_CLOSING: AtomicBool = AtomicBool::new(false);
@@ -125,7 +126,10 @@ fn drop_guarded_actor(actor: u64) {
     reason = "calls the original release through the trampoline MinHook built"
 )]
 extern "system" fn release_detour(manager: *mut c_void, pack: *mut c_void, force: u8) {
-    let _ = panic::catch_unwind(|| drop_guarded_actors(pack as usize as u64));
+    let _ = panic::catch_unwind(|| {
+        scene_trace::note_release(manager as usize as u64, pack as usize as u64, force);
+        drop_guarded_actors(pack as usize as u64);
+    });
     let original = ORIGINAL_RELEASE.load(Ordering::Acquire);
     if original.is_null() {
         return;

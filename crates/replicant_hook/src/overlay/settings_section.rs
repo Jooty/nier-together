@@ -8,6 +8,7 @@ use replicant_proto::{MAX_ENEMY_DAMAGE_PERCENT, MAX_ENEMY_HEALTH_PERCENT, Sessio
 
 use crate::net::{self, NetState};
 use crate::paused_hits::{paused_players_can_be_hit, set_paused_players_can_be_hit};
+use crate::pings::{pings_enabled, set_pings_enabled};
 use crate::player_settings::{apply, current, publish_host_options, publish_to_launcher};
 
 const PERCENT_UNIT: &str = " %";
@@ -34,6 +35,16 @@ pub(super) fn draw_settings_section(ui: &Ui) {
     if settings != before {
         apply(settings);
         publish_to_launcher();
+    }
+    let mut pings_on = pings_enabled();
+    if option_line(
+        ui,
+        "Pings: send with the mouse side button, show the others'",
+        &mut pings_on,
+        editable,
+        top,
+    ) {
+        set_pings_enabled(pings_on);
     }
     ui.dummy([0.0, MENU_GROUP_GAP_PX]);
     let view = net::handle().map(|net| net.view());

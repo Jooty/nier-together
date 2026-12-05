@@ -16,6 +16,7 @@ fn sighting(actor: u64, group: u16, serial: i32, hp: i32) -> EnemySighting {
         class_id: 0x4b,
         position: [1.0, 2.0, 3.0],
         yaw_radians: 0.0,
+        up: None,
         motion: None,
         hp,
         max_hp: 50,

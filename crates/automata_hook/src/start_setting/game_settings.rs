@@ -19,6 +19,7 @@ use crate::start_setting::PARTNER_FLIGHT_TAKE_OVER_ENV;
 use crate::start_setting::SHARED_DEFEAT_ENV;
 use crate::start_setting::SKIP_VOTE_ENV;
 use crate::start_setting::STORY_STEPS_ENV;
+use crate::start_setting::TALK_PRESSES_FOLLOW_THE_HOST_ENV;
 use crate::start_setting::WATCHED_HERO_FOLLOWS_FLIGHT_ENV;
 use crate::start_setting::{
     AUTOPILOT_ENV, DOWNED_REVIVE_ENV, EVENTS_STARTED_FOR_THE_PARTNER_ENV, EVENTS_TOGETHER_ENV,
@@ -42,6 +43,7 @@ pub struct SettingsEnv {
     pub story: Option<String>,
     pub autopilot: Option<String>,
     pub start_together: Option<String>,
+    pub started_alone: Option<String>,
     pub one_loading_screen: Option<String>,
     pub every_load_together: Option<String>,
     pub shared_enemies: Option<String>,
@@ -60,6 +62,7 @@ pub struct SettingsEnv {
     pub partner_body_keeps_its_slot: Option<String>,
     pub watched_hero_follows_flight: Option<String>,
     pub event_pause_together: Option<String>,
+    pub talk_presses_follow_the_host: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +78,7 @@ pub struct GameSettings {
     pub story: StoryRule,
     pub autopilot: Autopilot,
     pub start_together: bool,
+    pub started_alone: bool,
     pub one_loading_screen: bool,
     pub every_load_together: bool,
     pub enemy_share: EnemyShare,
@@ -95,6 +99,7 @@ pub struct GameSettings {
     pub story_steps_on_by_campaign_default: bool,
     pub watched_hero_follows_flight: bool,
     pub event_pause_together: bool,
+    pub talk_presses_follow_the_host: bool,
 }
 
 impl GameSettings {
@@ -176,6 +181,10 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
             .or_else(|| text_key(&table, "start_together")),
         &mut notes,
     );
+    let started_alone = env
+        .started_alone
+        .or_else(|| text_key(&table, "started_alone"))
+        .is_some_and(|text| text == "on");
     let one_loading_screen = on_unless_turned_off(
         "one_loading_screen",
         env.one_loading_screen
@@ -278,6 +287,12 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
             .or_else(|| text_key(&table, "event_pause_together")),
         &mut notes,
     );
+    let talk_presses_follow_the_host = on_unless_turned_off(
+        "talk_presses_follow_the_host",
+        env.talk_presses_follow_the_host
+            .or_else(|| text_key(&table, "talk_presses_follow_the_host")),
+        &mut notes,
+    );
     let mut log_line = format!(
         "settings: role {}, character {}, partner {}, start {}, start_index {index}, start_slot {slot}, story {}, partner_drive {}, link {}",
         role.folder_name(),
@@ -293,6 +308,9 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
     }
     if !start_together {
         log_line.push_str(", start_together off");
+    }
+    if started_alone {
+        log_line.push_str(", started_alone");
     }
     if !one_loading_screen {
         log_line.push_str(", one_loading_screen off");
@@ -346,6 +364,9 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
     if !event_pause_together {
         log_line.push_str(", event_pause_together off");
     }
+    if !talk_presses_follow_the_host {
+        log_line.push_str(", talk_presses_follow_the_host off");
+    }
     if !notes.is_empty() {
         log_line.push_str(&format!(" ({})", notes.join("; ")));
     }
@@ -361,6 +382,7 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
         story,
         autopilot,
         start_together,
+        started_alone,
         one_loading_screen,
         every_load_together,
         enemy_share,
@@ -381,6 +403,7 @@ pub fn choose_game_settings(env: SettingsEnv, config_text: Option<&str>) -> Game
         story_steps_on_by_campaign_default,
         watched_hero_follows_flight,
         event_pause_together,
+        talk_presses_follow_the_host,
     }
 }
 
@@ -400,6 +423,7 @@ pub fn settings_from_launcher() -> GameSettings {
         story: read_env(&NIER_ENV_PREFIXES, STORY_ENV),
         autopilot: read_env(&NIER_ENV_PREFIXES, AUTOPILOT_ENV),
         start_together: read_env(&NIER_ENV_PREFIXES, START_TOGETHER_ENV),
+        started_alone: None,
         one_loading_screen: read_env(&NIER_ENV_PREFIXES, ONE_LOADING_SCREEN_ENV),
         every_load_together: read_env(&NIER_ENV_PREFIXES, EVERY_LOAD_TOGETHER_ENV),
         shared_enemies: read_env(&NIER_ENV_PREFIXES, SHARED_ENEMIES_ENV),
@@ -424,6 +448,10 @@ pub fn settings_from_launcher() -> GameSettings {
         partner_body_keeps_its_slot: read_env(&NIER_ENV_PREFIXES, PARTNER_BODY_KEEPS_ITS_SLOT_ENV),
         watched_hero_follows_flight: read_env(&NIER_ENV_PREFIXES, WATCHED_HERO_FOLLOWS_FLIGHT_ENV),
         event_pause_together: read_env(&NIER_ENV_PREFIXES, EVENT_PAUSE_TOGETHER_ENV),
+        talk_presses_follow_the_host: read_env(
+            &NIER_ENV_PREFIXES,
+            TALK_PRESSES_FOLLOW_THE_HOST_ENV,
+        ),
     };
     let settings = choose_game_settings(env, config_text.as_deref());
     log_old_env_names_in_use();

@@ -28,6 +28,7 @@ pub use follow_lines::{
 pub use follow_machine::{FollowMachine, FollowReadings};
 pub use follow_step::{FollowSend, FollowStep};
 pub use game_request_verdict::GameRequestVerdict;
+pub use pending_tolerance::PendingTolerance;
 pub use request_class::RequestClass;
 pub use request_readiness::RequestReadiness;
 pub use story_ask::StoryAsk;

@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 use std::sync::OnceLock;
@@ -10,11 +11,11 @@ use automata_game::address::{
 use automata_game::partner::code_starts_with;
 use automata_game::story_steps::{
     ACTION_DONE_FLAG, ACTION_DONE_STATE_HASH, ACTION_FLAGS_OFFSET, ACTION_HOLDS_ITS_SEQUENCE_FLAG,
-    ACTION_ID_OFFSET, ACTION_STARTED_FLAG, ACTION_STATE_HASH_OFFSET,
-    FIND_STORY_ACTION_BY_ID_FUNCTION_START, ObservedDone, RESET_ACTION_FUNCTION_START,
-    SET_ACTION_STATE_BY_HASH_FUNCTION_START, SET_ACTION_STATE_FUNCTION_START,
-    STATE_ARGUMENT_HASH_OFFSET, STATE_ARGUMENT_VALUE_OFFSET, StepClassLookup, StepClassRow,
-    StepVerdict, story_steps_start_differs_line,
+    ACTION_ID_OFFSET, ACTION_STARTED_FLAG, ACTION_STATE_HASH_OFFSET, ENEMY_SET_AREA_CLASS_NAME,
+    ENEMY_SET_SPAWN_DELAY_STATE_HASH, FIND_STORY_ACTION_BY_ID_FUNCTION_START, ObservedDone,
+    RESET_ACTION_FUNCTION_START, SET_ACTION_STATE_BY_HASH_FUNCTION_START,
+    SET_ACTION_STATE_FUNCTION_START, STATE_ARGUMENT_HASH_OFFSET, STATE_ARGUMENT_VALUE_OFFSET,
+    StepClassLookup, StepClassRow, StepVerdict, story_steps_start_differs_line,
 };
 use kindred_hook::diagnostics::log_line;
 
@@ -22,7 +23,7 @@ use crate::game_calls::GameCalls;
 use crate::game_hooks::story_gate::call_is_ours;
 use crate::story_steps_driver::{
     consult_the_steps_machine_on_a_done, consult_the_steps_machine_on_leaving_done,
-    tell_the_steps_machine_of_a_reset,
+    note_enemy_set_spawn_start, tell_the_steps_machine_of_a_reset,
 };
 
 const STATE_UNCHANGED: u8 = 0;
@@ -32,6 +33,10 @@ static ORIGINAL_RESET: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 static WATCHING: AtomicBool = AtomicBool::new(false);
 static GUARDS_DONES: AtomicBool = AtomicBool::new(false);
 static HOOKS: OnceLock<StepHooks> = OnceLock::new();
+
+thread_local! {
+    static IN_A_STATE_CHANGE: Cell<bool> = const { Cell::new(false) };
+}
 
 type SetState = unsafe extern "system" fn(usize, usize) -> u8;
 type Reset = unsafe extern "system" fn(usize);
@@ -120,12 +125,23 @@ pub fn install_story_step_hooks(
     )
 }
 
+pub fn inside_a_state_change() -> bool {
+    IN_A_STATE_CHANGE.with(Cell::get)
+}
+
+fn within_a_state_change<T>(call: impl FnOnce() -> T) -> T {
+    let before = IN_A_STATE_CHANGE.with(|flag| flag.replace(true));
+    let result = call();
+    IN_A_STATE_CHANGE.with(|flag| flag.set(before));
+    result
+}
+
 /// While false the detours only call the originals (solo, free roam, no partner).
 pub fn set_story_steps_watching(watching: bool) {
     WATCHING.store(watching, Ordering::Release);
 }
 
-fn hook(
+pub(super) fn hook(
     label: &str,
     calls: &GameCalls,
     function: GameAddress,
@@ -153,19 +169,20 @@ fn hook(
     reason = "calls the original setState through the trampoline MinHook built"
 )]
 extern "system" fn set_state_detour(action: usize, state: usize) -> u8 {
-    if WATCHING.load(Ordering::Acquire)
-        && action != 0
-        && state != 0
-        && verdict_on(action, state) == StepVerdict::Refuse
-    {
-        return STATE_UNCHANGED;
+    if WATCHING.load(Ordering::Acquire) && action != 0 && state != 0 {
+        note_an_enemy_set_spawn_start(action, state);
+        if verdict_on(action, state) == StepVerdict::Refuse {
+            return STATE_UNCHANGED;
+        }
     }
     let original = ORIGINAL_SET_STATE.load(Ordering::Acquire);
     if original.is_null() {
         return STATE_UNCHANGED;
     }
     // SAFETY: the trampoline continues into the original function with the game's arguments.
-    unsafe { core::mem::transmute::<*mut c_void, SetState>(original)(action, state) }
+    within_a_state_change(|| unsafe {
+        core::mem::transmute::<*mut c_void, SetState>(original)(action, state)
+    })
 }
 
 #[expect(
@@ -186,12 +203,40 @@ extern "system" fn reset_detour(action: usize) {
         return;
     }
     // SAFETY: the trampoline continues into the original function with the game's action.
-    unsafe { core::mem::transmute::<*mut c_void, Reset>(original)(action) };
+    within_a_state_change(|| unsafe {
+        core::mem::transmute::<*mut c_void, Reset>(original)(action)
+    });
     // The reset may refuse (an action of a hap that is off): only a cleared start counts.
     if let Some(blocking) = watched
         && read_u32(action + ACTION_FLAGS_OFFSET) & ACTION_STARTED_FLAG == 0
     {
         tell_the_steps_machine_of_a_reset(blocking.id);
+    }
+}
+
+fn note_an_enemy_set_spawn_start(action: usize, state: usize) {
+    let new_hash = read_u32(state + STATE_ARGUMENT_HASH_OFFSET);
+    if new_hash != ENEMY_SET_SPAWN_DELAY_STATE_HASH
+        || read_u32(action + ACTION_STATE_HASH_OFFSET) == new_hash
+        || call_is_ours()
+    {
+        return;
+    }
+    let Some(hooks) = HOOKS.get() else {
+        return;
+    };
+    let Some(vftable_rva) = read_usize(action)
+        .checked_sub(hooks.module_base)
+        .and_then(|rva| u32::try_from(rva).ok())
+    else {
+        return;
+    };
+    if hooks
+        .lookup
+        .row_of_vftable_rva(vftable_rva)
+        .is_some_and(|row| row.name == ENEMY_SET_AREA_CLASS_NAME)
+    {
+        note_enemy_set_spawn_start(read_u32(action + ACTION_ID_OFFSET));
     }
 }
 
@@ -242,7 +287,7 @@ fn blocking_action(action: usize) -> Option<BlockingAction> {
     unsafe_code,
     reason = "reads a field of a live action or state the game passed to the hooked function"
 )]
-fn read_u32(address: usize) -> u32 {
+pub(super) fn read_u32(address: usize) -> u32 {
     // SAFETY: the address is inside the action or state struct the game passed to setState or
     // reset; both originals read the same fields (the noted starts read state +0 and +0x10 and
     // action +0x20 and +0x30), and +0x00, +0x18 and +0x1C lie inside every action.
@@ -262,7 +307,7 @@ fn read_i32(address: usize) -> i32 {
     unsafe_code,
     reason = "reads the vftable pointer of a live action the game passed to the hooked function"
 )]
-fn read_usize(address: usize) -> usize {
+pub(super) fn read_usize(address: usize) -> usize {
     // SAFETY: every action is a C++ object whose first field is its vftable pointer.
     unsafe { ptr::read_unaligned(address as *const usize) }
 }

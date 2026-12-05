@@ -2,9 +2,10 @@ use automata_game::address::{CURRENT_PHASE_ID_VALUE, SCENE_LOADED_FLAG_VALUE, SC
 use automata_game::defeat::DefeatFlow;
 use automata_game::partner::not_free_reason;
 use automata_game::session_jump::{
-    SessionJumpAction, SessionJumpOrder, SessionJumpOrigin, SessionJumpReadings,
+    SessionJumpAction, SessionJumpOrder, SessionJumpOrigin, SessionJumpReadings, SubPhaseAction,
     decide_session_jump, landing_company_line, record_of_start_index,
 };
+use automata_game::story_jump::StoryJump;
 use automata_game::travel::JumpRole;
 use automata_proto::Message;
 use kindred_hook::diagnostics::log_line;
@@ -27,22 +28,22 @@ struct SceneReading {
     loaded: i32,
 }
 
-pub fn ask_session_jump(start_index: usize) -> Result<String, String> {
+pub fn ask_session_jump(start_index: usize, jump: StoryJump) -> Result<String, String> {
     if link_reading().role == JumpRole::Guest {
         return Err(SESSION_JUMP_GUEST_TEXT.to_owned());
     }
-    enqueue(Action::SessionJump(start_index))
+    enqueue(Action::SessionJump(start_index, jump))
         .map(|()| SESSION_JUMP_QUEUED_TEXT.to_owned())
         .map_err(|error| format!("not queued: {error}"))
 }
 
-pub fn run_session_jump(start_index: usize) {
+pub fn run_session_jump(start_index: usize, jump: StoryJump) {
     let Ok(mut guard) = DRIVER.try_lock() else {
         log_line("session jump: not begun, the start driver was busy");
         return;
     };
     if let Some(driver) = guard.as_mut() {
-        driver.begin_session_jump(start_index, SessionJumpOrigin::ThisPlayer);
+        driver.begin_session_jump(start_index, SessionJumpOrigin::ThisPlayer, Some(jump));
     }
 }
 
@@ -82,10 +83,33 @@ impl Driver {
         if step.landed {
             self.log_the_landing_company();
         }
+        if self.session_jump.wants_sub_phase_readings() {
+            self.step_session_jump_sub_phase(now_ms);
+        }
     }
 
-    pub(super) fn begin_session_jump(&mut self, start_index: usize, origin: SessionJumpOrigin) {
-        if let Err(reason) = self.try_begin_session_jump(start_index, origin) {
+    fn step_session_jump_sub_phase(&mut self, now_ms: u64) {
+        let readiness = self.calls.request_readiness();
+        let slots = self.calls.read_event_slots();
+        let step = self
+            .session_jump
+            .step_sub_phase(now_ms, &readiness, slots.as_deref());
+        log_all(step.logs);
+        match step.action {
+            // Not run as ours: the story gate then records the host's move and tells the guest.
+            SubPhaseAction::Request(request) => self.calls.make_story_request(&request),
+            SubPhaseAction::PlayEvent(id) => self.calls.play_event(id),
+            SubPhaseAction::Nothing => {}
+        }
+    }
+
+    pub(super) fn begin_session_jump(
+        &mut self,
+        start_index: usize,
+        origin: SessionJumpOrigin,
+        stop: Option<StoryJump>,
+    ) {
+        if let Err(reason) = self.try_begin_session_jump(start_index, origin, stop) {
             log_line(&format!(
                 "session jump: not begun ({}): {reason}",
                 origin.label()
@@ -97,22 +121,37 @@ impl Driver {
         &mut self,
         start_index: usize,
         origin: SessionJumpOrigin,
+        stop: Option<StoryJump>,
     ) -> Result<(), String> {
         let readings = self.read_session_jump_readings();
         decide_session_jump(origin, &readings).map_err(|refusal| refusal.to_string())?;
         let records = read_chapter_table(&self.calls)?;
+        if !self.chapter_table_logged {
+            self.chapter_table_logged = true;
+            for (index, record) in records.iter().enumerate() {
+                log_line(&format!(
+                    "session jump: chapter record {index}: chapter {}, group {}, route {}, hero mask {:#X}, phase {:#X} {}",
+                    record.chapter,
+                    record.group,
+                    record.route,
+                    record.hero_mask,
+                    record.phase_id,
+                    record.phase_name
+                ));
+            }
+        }
         let record = record_of_start_index(&records, start_index)?;
         let order = SessionJumpOrder::of_start_index(start_index)
             .ok_or_else(|| format!("start index {start_index} cannot be sent"))?;
         log_all(
             self.session_jump
-                .begin(&record, self.session_jump_characters, origin),
+                .begin(&record, self.session_jump_characters, origin, stop),
         );
         self.session_jump_to_tell = (origin == SessionJumpOrigin::ThisPlayer).then_some(order);
         Ok(())
     }
 
-    fn read_session_jump_readings(&self) -> SessionJumpReadings {
+    pub(super) fn read_session_jump_readings(&self) -> SessionJumpReadings {
         let calls = &self.calls;
         SessionJumpReadings {
             play: calls.read_play(calls.current_hero_present()),
@@ -151,6 +190,7 @@ impl Driver {
         self.begin_session_jump(
             usize::from(order.start_index),
             SessionJumpOrigin::TheHostsOrder,
+            None,
         );
     }
 

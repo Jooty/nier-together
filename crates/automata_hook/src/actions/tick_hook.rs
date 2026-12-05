@@ -33,11 +33,15 @@ fn run_game_tick(_build: &VerifiedBuild) {
     crate::extra_bodies::tick();
     crate::travel_driver::tick();
     crate::hud::tick();
+    crate::hud::tick_pings();
     crate::enemies_driver::tick();
     crate::pickups_driver::tick();
     crate::event_follow_driver::tick();
     crate::save_together_driver::tick();
     crate::shared_defeat_driver::tick();
     crate::story_steps_driver::tick();
+    crate::signal_replay_driver::tick();
     crate::guest_watches_driver::tick();
+    crate::talk_follow_driver::tick();
+    crate::look_driver::tick();
 }

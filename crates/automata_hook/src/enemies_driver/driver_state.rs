@@ -4,9 +4,10 @@ use std::time::Instant;
 
 use automata_game::enemies::GeneratorCountWatch;
 use automata_game::enemies::{
-    Census, DefeatWatch, EnemyHit, EnemyId, EnemySighting, GeneratorCensus, GeneratorSetComparison,
-    GeneratorState, HitLedger, HostSpawns, LiveGeneratorsAssembly, LiveGeneratorsPacer,
-    MismatchWatch, RosterAssembly, RosterHistory, RosterPacer,
+    Census, DefeatWatch, EnemyHit, EnemyId, EnemySighting, FallbackGuest, FallbackHost,
+    GeneratorCensus, GeneratorRepair, GeneratorSetComparison, GeneratorState, HitLedger,
+    HostSpawns, LiveGeneratorsAssembly, LiveGeneratorsPacer, MismatchWatch, RosterAssembly,
+    RosterHistory, RosterPacer,
 };
 use automata_game::minute_line_budget::MinuteLineBudget;
 use automata_game::save_redirect::SaveRole;
@@ -78,4 +79,10 @@ pub(super) struct EnemiesDriver {
     pub leftovers_taken_away: HashSet<u32>,
     pub counts_follow_the_host: bool,
     pub generator_counts: GeneratorCountWatch,
+    pub generator_repair: GeneratorRepair,
+    pub fallback_host: FallbackHost,
+    pub fallback_guest: FallbackGuest,
+    pub fallback_ids: Vec<(u32, EnemyId)>,
+    pub fallback_read_at_ms: Option<u64>,
+    pub fallback_lines: MinuteLineBudget,
 }

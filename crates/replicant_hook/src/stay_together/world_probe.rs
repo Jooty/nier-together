@@ -3,6 +3,7 @@ use replicant_game::offsets::{
     COLLISION_HIT_POINT_OFFSET, COLLISION_QUERY_SEGMENT_FUNCTION_RVA,
     COLLISION_QUERY_SPHERE_FUNCTION_RVA, COLLISION_TERRAIN_LAYER_MASK,
 };
+use replicant_game::pings::ping_hit_point;
 use replicant_game::stay_together::{
     BODY_FLOOR_CLEARANCE, BODY_RADIUS, FLOOR_RAY_END_BELOW_PARTNER, FLOOR_RAY_START_ABOVE_PARTNER,
     FloorHit, WorldProbe,
@@ -34,6 +35,32 @@ impl CollisionProbe {
             query_segment: (base + u64::from(COLLISION_QUERY_SEGMENT_FUNCTION_RVA)) as usize,
             query_sphere: (base + u64::from(COLLISION_QUERY_SPHERE_FUNCTION_RVA)) as usize,
         }
+    }
+}
+
+impl CollisionProbe {
+    pub(crate) fn first_hit_between(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        let from = AlignedVector([from[0], from[1], from[2], 0.0]);
+        let to = AlignedVector([to[0], to[1], to[2], 0.0]);
+        let mut hit = HitBuffer([0; COLLISION_HIT_BUFFER_BYTES]);
+        #[expect(
+            unsafe_code,
+            reason = "calls the game's CollisionManager::QuerySegment at its verified address"
+        )]
+        // SAFETY: as in floor_below: the build gate passed, the buffer is zeroed and larger than
+        // the hit record, both vectors are aligned four-float vectors, and this runs on the game
+        // thread.
+        unsafe {
+            let query: QuerySegment =
+                core::mem::transmute::<usize, QuerySegment>(self.query_segment);
+            query(
+                hit.0.as_mut_ptr(),
+                from.0.as_ptr(),
+                to.0.as_ptr(),
+                COLLISION_TERRAIN_LAYER_MASK,
+            );
+        }
+        ping_hit_point(&hit.0)
     }
 }
 

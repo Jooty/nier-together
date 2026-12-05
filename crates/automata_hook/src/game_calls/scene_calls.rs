@@ -5,6 +5,12 @@ use automata_game::address::{
     SCENE_STATE_SYSTEM_OBJECT,
 };
 
+use automata_game::scene_flags::{
+    INTERNED_NAME_TEXT_OFFSET, MOST_SCENE_FLAG_NAME_BYTES, MOST_SCENE_STATE_FLAGS_READ,
+    SCENE_STATE_FLAG_COUNT_OFFSET, SCENE_STATE_FLAG_ENTRY_LEN, SCENE_STATE_FLAG_LIST_OFFSET,
+    SCENE_STATE_FLAG_NAME_OFFSET, flag_name_is_valid,
+};
+
 use crate::game_calls::GameCalls;
 
 type NameHash = unsafe extern "system" fn(*const u8, usize) -> u64;
@@ -74,6 +80,59 @@ impl GameCalls {
                 )(self.address_of(SCENE_STATE_SYSTEM_OBJECT), interned);
             }
         });
+    }
+
+    /// The names of the flags the scene state holds; reads only. A name that does not read is left out.
+    pub fn scene_flag_names(&self) -> Vec<String> {
+        let system = self.address_of(SCENE_STATE_SYSTEM_OBJECT) as u64;
+        let list = self
+            .read_u64_at(system + SCENE_STATE_FLAG_LIST_OFFSET)
+            .unwrap_or(0);
+        let count = self
+            .read_u64_at(system + SCENE_STATE_FLAG_COUNT_OFFSET)
+            .unwrap_or(0)
+            .min(MOST_SCENE_STATE_FLAGS_READ);
+        if list == 0 || count == 0 {
+            return Vec::new();
+        }
+        let Ok(entries) = self.read_bytes_at(list, count as usize * SCENE_STATE_FLAG_ENTRY_LEN)
+        else {
+            return Vec::new();
+        };
+        entries
+            .as_chunks::<SCENE_STATE_FLAG_ENTRY_LEN>()
+            .0
+            .iter()
+            .filter_map(|entry| {
+                let interned = u64::from_le_bytes(
+                    entry
+                        .get(SCENE_STATE_FLAG_NAME_OFFSET..SCENE_STATE_FLAG_NAME_OFFSET + 8)?
+                        .try_into()
+                        .ok()?,
+                );
+                self.interned_name_text(interned)
+            })
+            .collect()
+    }
+
+    fn interned_name_text(&self, interned: u64) -> Option<String> {
+        if interned == 0 {
+            return None;
+        }
+        let through_the_node = self
+            .read_u64_at(interned + INTERNED_NAME_TEXT_OFFSET)
+            .ok()
+            .filter(|text| *text != 0)
+            .map(|text| self.read_bounded_c_string_at(text, MOST_SCENE_FLAG_NAME_BYTES + 1));
+        let inside_the_node = self.read_bounded_c_string_at(
+            interned + INTERNED_NAME_TEXT_OFFSET,
+            MOST_SCENE_FLAG_NAME_BYTES + 1,
+        );
+        let direct = self.read_bounded_c_string_at(interned, MOST_SCENE_FLAG_NAME_BYTES + 1);
+        through_the_node
+            .into_iter()
+            .chain([inside_the_node, direct])
+            .find(|name| flag_name_is_valid(name))
     }
 
     #[expect(unsafe_code, reason = "calls the game's flag test")]

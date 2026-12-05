@@ -51,6 +51,7 @@ impl BossFight {
         &mut self,
         phase: u16,
         enemies: &[(EnemyId, i32, i32)],
+        hosts_boss: Option<EnemyId>,
     ) -> Option<BossFightChange> {
         let raised_in = self.raised_in_phase?;
         if raised_in != phase {
@@ -60,7 +61,7 @@ impl BossFight {
         }
         let strongest_live = enemies
             .iter()
-            .filter(|(_, hp, _)| *hp > 0)
+            .filter(|(id, hp, _)| *hp > 0 && hosts_boss.is_none_or(|boss| *id == boss))
             .max_by_key(|(_, _, max_hp)| *max_hp)
             .map(|(id, _, max_hp)| BossPick {
                 id: *id,

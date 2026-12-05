@@ -1,14 +1,18 @@
 mod census;
 mod enemy_id;
 mod enemy_messages;
+mod enemy_note;
 mod enemy_share;
+mod fallback_ids;
 mod generator_census;
 mod generator_counts;
 mod generator_group_word;
 mod generator_read;
+mod generator_repair;
 mod generator_sets;
 mod guest_spawns;
 mod health_share;
+mod held_start_counts;
 mod host_spawns;
 mod layout_read;
 mod leave_test;
@@ -21,7 +25,12 @@ mod unplaced_enemy_line;
 pub use census::{Census, MismatchWatch, RosterMismatch, distinct_sightings, roster_mismatches};
 pub use enemy_id::{EnemyId, EnemySighting};
 pub use enemy_messages::{EnemyHit, EnemyHits, EnemyRosterPart};
+pub use enemy_note::EnemyNote;
 pub use enemy_share::EnemyShare;
+pub use fallback_ids::{
+    FallbackCandidate, FallbackEnemy, FallbackGuest, FallbackHost, FallbackStep, NewFallbackPair,
+    PairedBy,
+};
 pub use generator_census::{GeneratorCensus, generators_with_a_shared_id};
 pub use generator_counts::{
     CountVerdict, GeneratorCountReading, GeneratorCountWatch, GeneratorRunCounts,
@@ -33,6 +42,10 @@ pub use generator_read::{
     GeneratorHeader, GeneratorPhase, GeneratorSlot, generator_header, generator_slots,
     new_slot_bytes, object_id_of_set, spawn_block_bytes, spawn_values_of_set,
 };
+pub use generator_repair::{
+    GeneratorAliveSet, GeneratorBook, GeneratorRepair, GeneratorRepairStep, GeneratorSpawnsAsk,
+    RepairGate, guest_repair_line, host_answers_a_spawns_ask_line,
+};
 pub use generator_sets::{
     GeneratorSetComparison, GeneratorSetDifference, LiveGenerators, LiveGeneratorsAssembly,
     LiveGeneratorsPacer, live_generator_parts,
@@ -42,6 +55,7 @@ pub use health_share::{
     DefeatWatch, GuestHealthStep, HitLedger, HitOwner, HitSettlement, amount_in_the_hosts_scale,
     guest_health_step, health_in_the_guests_scale, hit_owner, settle_hit,
 };
+pub use held_start_counts::{HeldStartCounts, MostHeldStarts, held_back_starts_line};
 pub use host_spawns::{HostSpawns, ObservedSpawn};
 pub use layout_read::{
     LayoutsHeader, Placement, enemy_placements, is_enemy_object_id, layouts_header,
@@ -79,6 +93,12 @@ pub const ENTITY_NAME_LEN: usize = 0x20;
 pub const ENEMY_SET_WORD_OFFSET: u32 = 0x668;
 pub const ENTITY_TABLE_IS_READ_EVERY_MS: u64 = 1_000;
 pub const MOST_UNPLACED_ENEMIES_NAMED_IN_ONE_LINE: usize = 8;
+pub const FALLBACK_PAIRS_WITHIN_METRES: f32 = 150.0;
+pub const FALLBACK_ENEMIES_IN_ONE_NOTE: usize = 16;
+pub const MOST_FALLBACK_ENEMIES_KEPT: usize = 64;
+pub const FALLBACK_ENEMIES_ARE_TOLD_AGAIN_AFTER_MS: u64 = 5_000;
+pub const FALLBACK_NOTE_LASTS_MS: u64 = 20_000;
+pub const FALLBACK_LINES_LOGGED_PER_MINUTE: u32 = 60;
 
 pub const LOWEST_ENEMY_OBJECT_ID: u32 = 0x2_0000;
 pub const HIGHEST_ENEMY_OBJECT_ID: u32 = 0x2_FFFF;
@@ -230,3 +250,6 @@ pub const GENERATOR_COUNTS_MAY_DIFFER_FOR_MS: u64 = 2_000;
 pub const GENERATOR_COUNT_DIFFERENCE_IS_TOLD_AGAIN_AFTER_MS: u64 = 1_000;
 pub const GENERATOR_COUNT_LINES_LOGGED_PER_MINUTE: u32 = 60;
 pub const HIGHEST_GENERATOR_REST_TIME_S_ON_THE_WIRE: f32 = 86_400.0;
+pub const GENERATOR_REPAIR_WAITS_MS_AFTER_A_SPAWN_OR_A_DEATH: u64 = 3_000;
+pub const GENERATOR_REPAIR_IS_TRIED_AGAIN_AFTER_MS: u64 = 10_000;
+pub const MOST_SERIALS_OF_ONE_GENERATOR_ON_THE_WIRE: usize = 64;

@@ -18,6 +18,10 @@ pub fn set_keyboard_taken_by_overlay(taken: bool) {
     KEYBOARD_TAKEN_BY_OVERLAY.store(taken, Ordering::Relaxed);
 }
 
+pub fn keyboard_is_taken_by_overlay() -> bool {
+    KEYBOARD_TAKEN_BY_OVERLAY.load(Ordering::Relaxed)
+}
+
 pub(super) fn read_noclip_input() -> NoclipInput {
     if KEYBOARD_TAKEN_BY_OVERLAY.load(Ordering::Relaxed) || !game_window_is_foreground() {
         return NoclipInput::default();
@@ -34,7 +38,7 @@ fn axis(positive: u16, negative: u16) -> i8 {
     i8::from(key_down(positive)) - i8::from(key_down(negative))
 }
 
-fn key_down(virtual_key: u16) -> bool {
+pub fn key_down(virtual_key: u16) -> bool {
     #[expect(unsafe_code, reason = "reads one key's physical state")]
     // SAFETY: GetAsyncKeyState has no preconditions.
     let state = unsafe { GetAsyncKeyState(i32::from(virtual_key)) };
